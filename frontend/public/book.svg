@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 150" fill="none">
+  <defs>
+    <linearGradient id="spine" x2="1" y2=".3">
+      <stop stop-color="#36c8ff"/><stop offset=".56" stop-color="#4265ff"/><stop offset="1" stop-color="#c389ff"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2=".65">
+      <stop stop-color="#c4fcff"/><stop offset=".5" stop-color="#66beff"/><stop offset="1" stop-color="#395af4"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="1" x2=".8" y2="0">
+      <stop stop-color="#668bff"/><stop offset=".52" stop-color="#b1aeff"/><stop offset="1" stop-color="#fff3ff"/>
+    </linearGradient>
+    <path id="star" d="M0 -16Q2 -2 14 0Q2 2 0 16Q-2 2 -14 0Q-2 -2 0 -16Z"/>
+  </defs>
+  <path d="M18 53Q18 47 24 48Q74 53 100 80Q125 53 176 48Q182 47 182 53V116Q182 121 176 121Q130 119 105 132H95Q70 119 24 121Q18 121 18 116Z" fill="url(#spine)" stroke="#bce3ff"/>
+  <path d="M27 44Q68 46 100 78Q131 46 173 44V111Q132 111 100 130Q67 111 27 111Z" fill="#accfff" fill-opacity=".54" stroke="#ebf6ff"/>
+  <path d="M39 36Q39 31 45 33Q82 42 100 70V129Q82 108 39 101Z" fill="url(#page)" stroke="#d8fbff" stroke-width="1.6"/>
+  <path d="M161 36Q161 31 155 33Q118 42 100 70V129Q118 108 161 101Z" fill="url(#right)" stroke="#f4efff" stroke-width="1.6"/>
+  <path d="M47 22Q84 25 100 66V125Q79 94 48 89Z" fill="#bffbff" opacity=".35"/>
+  <use href="#star" x="100" y="27" fill="white"/><use href="#star" transform="translate(130 15) scale(.5)" fill="#b1ddff"/>
+  <use href="#star" transform="translate(23 25) scale(.55)" fill="#83d8ff"/><use href="#star" transform="translate(180 28) scale(.4)" fill="white"/>
+</svg>

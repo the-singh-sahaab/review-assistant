@@ -1,0 +1,12 @@
+fastapi==0.121.3
+uvicorn==0.38.0
+python-multipart==0.0.26
+pydantic-settings==2.12.0
+sqlmodel==0.0.27
+openai==2.8.1
+httpx==0.28.1
+PyMuPDF==1.26.7
+chromadb==1.5.9
+# Chroma uses the tokenizer.enable_truncation API.
+tokenizers==0.22.2
+rapidocr==3.10.1
