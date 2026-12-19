@@ -10,3 +10,5 @@ chromadb==1.5.9
 # Chroma uses the tokenizer.enable_truncation API.
 tokenizers==0.22.2
 rapidocr==3.10.1
+psycopg[binary]==3.2.13
+websockets==15.0.1

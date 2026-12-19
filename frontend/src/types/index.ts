@@ -18,6 +18,7 @@ export interface Pin extends Note {
   created: string
 }
 export interface Health {
+  pilot?: boolean
   model: string
   models: string[]
   downloads: Record<string, string>

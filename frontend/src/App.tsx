@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react'
 import { api } from './api'
+import { browserName, connectBrowser } from './api/browserModel'
+import type { Profile } from './components/Account'
 import Sidebar from './components/Sidebar'
 import ChatPanel from './components/ChatPanel'
 import Backdrop from './components/Backdrop'
@@ -28,7 +30,7 @@ const views = {
 }
 type Modal = 'pins' | 'settings' | { mode: 'paper' | 'details'; paper: Paper }
 
-export default function App() {
+export default function App({profile}: {profile?:Profile}) {
   const [view, setView] = useState<View>('Chat')
   const [sidebar, setSidebar] = useState(window.innerWidth > 900)
   const [modal, setModal] = useState<Modal>()
@@ -37,6 +39,7 @@ export default function App() {
   const [pins, setPins] = useState<Pin[]>([])
   const [health, setHealth] = useState<Health>()
   const [switching, setSwitching] = useState(false)
+  const [progress,setProgress] = useState('')
   const healthRequest = useRef(0)
   const [grid, setGrid] = useState<Grid>({ columns: [], values: {} })
   const [error, setError] = useState('')
@@ -60,6 +63,7 @@ export default function App() {
   async function selectModel(name: string) {
     setSwitching(true)
     try {
+      if (profile && name === browserName) await connectBrowser(setProgress)
       const status = await api.selectModel(name)
       healthRequest.current++
       setHealth(status)
@@ -67,6 +71,7 @@ export default function App() {
       report(e)
       void check()
     } finally {
+      setProgress('')
       setSwitching(false)
     }
   }
@@ -134,9 +139,9 @@ export default function App() {
         .catch(report)
     },
   }
-  const alert = error && (
+  const alert = (error || progress) && (
     <div role="alert" className="error">
-      <span>{error}</span>
+      <span>{error || progress}</span>
       <button className="icon" title="Dismiss" onClick={() => setError('')}>
         <X />
       </button>
@@ -261,7 +266,7 @@ export default function App() {
           {modal === 'pins' ? (
             <Pins pins={pins} papers={papers} refresh={refreshPins} report={report} />
           ) : modal === 'settings' ? (
-            <Settings {...modelControls} refresh={check} />
+            <Settings {...modelControls} refresh={check} profile={profile} />
           ) : modal.mode === 'details' ? (
             <Details
               paper={modal.paper}

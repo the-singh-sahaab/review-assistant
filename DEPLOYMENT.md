@@ -1,0 +1,131 @@
+# Deploying LitFlow 2.0 (hosted edition)
+
+The hosted edition adds private accounts, cloud persistence and shared model servers while keeping every inference path self-hosted. It is built on the `lightflow-2.0` branch; `main` remains the single-user local edition.
+
+The deployable unit is one FastAPI container plus one Ollama container. Postgres (with pgvector), private object storage and authentication come from a Supabase project you control. No paid LLM or embedding API is used.
+
+## 1. Create the Supabase project
+
+1. Create a Supabase project and open **Project Settings → API** to copy:
+   - Project URL (`SUPABASE_URL`, `https://<project>.supabase.co`)
+   - Publishable key (`SUPABASE_PUBLISHABLE_KEY`; the legacy `anon` key also works)
+2. Open **SQL Editor** and run [`supabase/setup.sql`](supabase/setup.sql). This enables `pgvector` in the `extensions` schema, creates the private `reviews` bucket, and adds owner-only Storage policies.
+3. Open **Project Settings → Database** and copy a Postgres connection string:
+   - Prefer the **Transaction pooler** URI (IPv4-compatible, port 6543) for container hosts without IPv6.
+   - Replace the password placeholder, URL-encoding special characters. Put the result in `DATABASE_URL` on the server only. If the password contains `$`, wrap the value in single quotes in `.env` so Docker Compose does not interpolate it.
+4. Open **Authentication → URL Configuration**:
+   - **Site URL**: your public origin, e.g. `https://litflow.example.com`
+   - **Redirect URLs**: add the same origin (and the exact local origin `http://localhost:8080` while testing)
+5. Choose sign-in providers:
+   - **Email magic link** is enabled by default. Supabase's built-in SMTP has low rate limits; configure custom SMTP or Google OAuth for regular use.
+   - Sign-in is still gated by the server-side `PILOT_EMAILS` allowlist, so accounts outside the list receive a 403 from the API even if Supabase lets them authenticate.
+
+## 2. Configure
+
+Copy `.env.example` to `.env` on the Docker host and set at least:
+
+```dotenv
+APP_ORIGIN=https://litflow.example.com
+SUPABASE_URL=https://<project>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+DATABASE_URL='postgresql://postgres.<ref>:<encoded-password>@<region>.pooler.supabase.com:6543/postgres'
+PILOT_EMAILS=owner@example.com,reviewer@example.com
+LOCAL_LLM_MODEL=llama3.2:3b
+LOCAL_LLM_TIMEOUT=300
+DAILY_GENERATIONS=40
+PAPER_LIMIT=12
+APP_PORT=8080
+```
+
+- `APP_ORIGIN` must be the exact browser origin (scheme + host + optional port, no trailing slash). It controls the `Host` allowlist, WebSocket `Origin` checks and the `review_files` cookie.
+- `PILOT_EMAILS` accepts comma-separated verified emails in any case.
+- `DATABASE_URL` is never exposed to the browser.
+- The app refuses requests (fail-closed 401) if the hosted configuration is incomplete. The public `/api/config` endpoint reports `ready: false` without revealing secrets.
+
+## 3. Run with Docker Compose
+
+This is the simplest path when the same machine (a VPS, home server or workstation) can host both containers. Recommended resources: 8 GB RAM minimum, 16 GB comfortable, and enough disk for the models you pull.
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+- The app builds the frontend and serves it from the Python container on port `8080` (mapped from `APP_PORT` / `PORT`).
+- Ollama runs with a persistent named volume `ollama_models`. The backend talks to it at `http://ollama:11434/v1`; the port is only published on `127.0.0.1:11434` for administration.
+- Model weights are never built into the app image or committed to Git. Pull the models you want into the volume:
+
+  ```sh
+  docker compose exec ollama ollama pull llama3.2:3b
+  docker compose exec ollama ollama pull qwen3:4b
+  docker compose exec ollama ollama pull nemotron-3-nano:4b
+  # smaller / reasoning alternatives:
+  docker compose exec ollama ollama pull deepseek-r1:1.5b
+  ```
+
+  Or use the host helper (uses `OLLAMA_URL`, defaults to `http://127.0.0.1:11434`):
+
+  ```sh
+  python scripts/pull_models.py llama3.2:3b qwen3:4b nemotron-3-nano:4b
+  ```
+
+  Any Ollama tag works. Custom local builds such as `nls-nemotron:4b` can be imported into the container with `ollama create` if you have their Modelfile/weights; don't commit weights.
+- To upgrade: `docker compose up -d --build`. Model weights survive because they live in the `ollama_models` volume.
+
+Put TLS and a public domain in front of the app before inviting users. Caddy or any reverse proxy with WebSocket upgrade support works; forward to `127.0.0.1:8080`, set `APP_ORIGIN=https://...`, and do not cache `/api` or `/inference`. If the proxy uses a different public host, the old `Host` header is still checked by `TrustedHostMiddleware` — preserve the original `Host` header (or use `APP_ORIGIN` matching the host the browser sees).
+
+## 4. Split hosting (web on a PaaS, Ollama on its own container)
+
+Hugging Face rejected free Docker Space creation for this account (`PaymentRequired` — Docker Spaces on free CPU require Pro), and Vercel's serverless model is not suitable for a long-running FastAPI + WebSocket worker. You can still split the two containers on any host that gives you persistent runtime and a private network:
+
+1. **Model host:** run the `ollama` service on a machine or container service with a persistent volume and enough RAM. Never expose port 11434 to the public internet without your own authentication/proxy.
+2. **Web host:** build the root `Dockerfile` on a container service that runs one always-on process and allows WebSockets. Set:
+   - `PILOT=true`, `APP_ORIGIN=https://your-public-origin`
+   - Supabase variables, `PILOT_EMAILS`, `DAILY_GENERATIONS`, `PAPER_LIMIT`
+   - `OLLAMA_SERVICE_URL=https://models.internal.example/v1` (must end in `/v1` and be reachable from the web container)
+   - Leave `CONTAINER_OLLAMA` unset/false.
+   - Let the platform inject `PORT`; the Dockerfile listens on `${PORT:-8080}`. Health check is `GET /api/config`.
+3. **No Ollama yet?** Users can still choose the browser model; the onboarding screen shows installed hosted models and the browser option. `LOCAL_LLM_MODEL` is only the initial default probe.
+
+Free PaaS tiers often sleep or cap RAM; for reliable shared inference, use a VPS or an always-on free-tier VM capable of running Docker Compose. Any hosting decision that requires payment should be made explicitly before deploying.
+
+## 5. Browser-local inference (optional, no GPU server)
+
+After sign-in, choose **Browser · Qwen 2.5 1.5B**:
+
+- Requires a WebGPU-capable browser (current Chrome/Edge or equivalent) and a one-time ~1 GB model download from Hugging Face (`Qwen2.5-1.5B-Instruct-q4f16_1-MLC` via `@mlc-ai/web-llm`).
+- Model weights are cached by the browser (the app requests persistent storage). Clearing browser data or cache eviction causes a re-download; no weight is stored on the server.
+- Generation runs on the user's GPU. The page connects to `/inference` over WebSocket, authenticated with the Supabase token; prompts and generated tokens are relayed through the FastAPI worker to the requesting tab only. It is not end-to-end encrypted from the server operator.
+- If the browser lacks WebGPU or the tab disconnects, pick a hosted model or reconnect from Settings. Browser generation is serialized per tab.
+
+## 6. Isolation, quotas and privacy
+
+- **Authentication:** every `/api/*` route except `/api/config` verifies the Supabase JWT server-side, requires a confirmed email in `PILOT_EMAILS`, and extracts a UUID. Native PDF/figure downloads use a short-lived `HttpOnly`, `SameSite=Strict`, `/api/`-scoped cookie set after a bearer-authenticated `POST /api/session`; writes always require the bearer header.
+- **Per-user storage:** the first authenticated request lazily creates a Postgres schema `review_<user-uuid-hex>` and tables for papers, chats, pins, comparison cells, drafts and daily usage. Each transaction sets `LOCAL search_path` to that schema, so cross-user queries are structurally scoped. PDFs live at `<user-id>/<paper-id>.pdf` in the private Supabase bucket with owner-only RLS.
+- **Vectors:** one `chunks` table per user schema (created with `extensions.vector(384)`) stores text and figure embeddings from Chroma's local MiniLM ONNX function. Search and deletion filter by `paper_id` and only see the caller's schema.
+- **Quotas:** `DAILY_GENERATIONS` limits quota-bearing `POST` calls per user per UTC day (chat, table extraction and draft generation); `PAPER_LIMIT` caps stored papers per workspace. Existing chat history and notes can still be read.
+- **Single worker:** the current pilot is designed for one Uvicorn worker. Quota provisioning uses process-local locks and browser WebSocket channels live in memory. Do not scale to multiple workers without moving those to shared state.
+- **What is stored:** uploaded PDFs in private object storage; extracted metadata, chat transcripts, pins, comparison cells, saved drafts and usage counters in the user's Postgres schema; WebLLM weights only in the user's browser. The operator can access server data, and the server sees prompts for both hosted and browser models. There is no end-to-end encryption.
+- **PDF pipeline:** parsing and rapid OCR happen in temporary files inside the web container's request lifecycle and are deleted after the response. Hosted paper uploads are capped at 50 MB (`storage` bucket limit) and 500 pages.
+
+## 7. Local verification
+
+```sh
+# local regression (uses SQLite + Chroma)
+python -m unittest backend.tests.test_workflow
+
+# hosted request-boundary and auth tests (external services mocked)
+python -m unittest backend.tests.test_pilot
+
+# production frontend build
+npm --prefix frontend run build
+```
+
+The pilot tests cover fail-closed configuration, bearer/cookie separation, temporary-workspace cleanup, quota gating, storage-outage responses and the email allowlist. They do not replace a smoke test against a real Supabase project and Postgres; run this checklist after configuring the project:
+
+- [ ] Sign in with an allowlisted email and complete model onboarding.
+- [ ] Upload a PDF, confirm the object appears in Storage under `<user-id>/`, and ask a question with citations.
+- [ ] Confirm a second invited user has an empty library and cannot read the first user's objects (RLS) or rows.
+- [ ] Generate a comparison row and a draft, then reload and verify the saved draft.
+- [ ] Exceed `DAILY_GENERATIONS` and confirm a 429 response.
+- [ ] Switch to the browser model in a WebGPU browser and confirm `/inference` connects and streams.

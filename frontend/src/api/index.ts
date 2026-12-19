@@ -1,11 +1,20 @@
 import type { ChatEvent, Grid, Health, Message, Metadata, Mode, Note, Paper, Pin } from '../types'
 
+export const tab = crypto.randomUUID()
+export let accessToken = ''
+export function authorize(token: string) {
+  accessToken = token
+}
+
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
   const response = await fetch('/api' + path, {
     method,
     signal,
-    headers: body && !form ? { 'Content-Type': 'application/json' } : undefined,
+    headers: {
+      ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}`, 'X-Tab': tab } : {}),
+    },
     body: form ? body : JSON.stringify(body),
   })
   if (!response.ok) {
@@ -25,6 +34,10 @@ async function json<T>(path: string, method?: string, body?: unknown): Promise<T
 }
 
 export const api = {
+  session: () => json<{user:string}>('/session','POST'),
+  logout: () => request('/session','DELETE'),
+  savedDraft: () => json<{content:string}>('/draft'),
+  saveDraft: (content:string) => request('/draft','PUT',{content}),
   health: () => json<Health>('/health'),
   selectModel: (model: string) => json<Health>('/model', 'PUT', { model }),
   async install(model: string, signal: AbortSignal, progress: (value: number) => void) {

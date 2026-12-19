@@ -2,7 +2,16 @@
 
 Reading a collection of papers often means switching between PDFs, a spreadsheet and a half-written review. LitFlow keeps source pages, study comparisons and personal notes together on your computer. Ask a question with page references, correct extracted findings, then use the curated evidence to draft a review.
 
-## Quickstart
+## Two editions
+
+| Edition | Where it runs | Who it is for |
+| --- | --- | --- |
+| **Local (`main`)** | One trusted machine: FastAPI + SQLite + ChromaDB + loopback Ollama/llama.cpp | Single user; all data stays in `data/` |
+| **Hosted 2.0 (`lightflow-2.0`)** | Containerized FastAPI + Ollama, with Supabase Auth, Postgres/pgvector and private Storage | Invited users with separate workspaces and optional browser WebGPU inference |
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the hosted setup: Supabase SQL, Docker Compose, model volumes, optional split hosting (`OLLAMA_SERVICE_URL`), browser WebGPU model, quotas and privacy notes. The rest of this README describes the local edition and the shared review workflow; hosted mode replaces SQLite/Chroma with per-user Postgres schemas and private Supabase Storage while keeping the same UI and API shape.
+
+## Quickstart (local edition)
 
 Use **Python 3.11–3.13**, **Node.js 22+** with npm, and **Ollama** or a **llama.cpp server**. Run the following commands from the repository root. Package installation and the first model downloads need internet access; the running app uses local files and a loopback model server.
 
@@ -56,7 +65,7 @@ The floating toolbar switches between Chat, Timeline, Comparison Table and Draft
    - Each PDF has a separate conversation saved in local SQLite. Reopen it to see previous questions, answers and source links. **Clear chat** in the paper composer erases that conversation after confirmation. Other papers, Global Chat and pins are unaffected. For follow-up questions the model receives the last two completed exchanges. Closing the drawer stops an in-progress reply.
 3. **Pin Insight** saves a reply. In **Pinned Insights**, edit it or add your own project or paper note. Only explicitly saved notes enter the review; Global Chat stays in memory.
 4. **Comparison Table** → **Load preset** or add custom fields, then **Fill empty cells**. Review the extracted values; long papers are sampled and information may be missing. Select a cell to edit it, press Enter to save or Escape to cancel. Clear it to permit re-extraction. Export to CSV, Markdown or LaTeX.
-5. **Draft Studio** uses the timeline, table and notes. Enter a focus, generate a draft, check the `[P…]` references, then edit, preview and download Markdown. A **Needs synthesis** marker identifies a paper omitted from generated prose. The draft is autosaved in this browser for this site address.
+5. **Draft Studio** uses the timeline, table and notes. Enter a focus, generate a draft, check the `[P…]` references, then edit, preview and download Markdown. A **Needs synthesis** marker identifies a paper omitted from generated prose. In the local edition the draft is autosaved in this browser; in hosted mode it is saved to the signed-in user's workspace. Other hosted differences: each invited user gets an isolated workspace, uploaded PDFs go to private object storage, and native PDF/figure links use a short-lived `HttpOnly` session cookie after bearer-authenticated sign-in.
 
 ## Find figures and draft diagrams
 
@@ -75,6 +84,16 @@ In either chat, ask **“Show the proposed architecture diagram”** or **“Sho
 - **Layer 3 — writing:** `services/synthesizer.py` orders all studies chronologically and batches four at a time with bounded note and field lengths. The model sees only the structured records, reviewer notes and focus. A deterministic source list preserves coverage even when a small model misses a study.
 
 `DATA_DIR` defaults to `data/` and contains the SQLite database, PDF copies and vector store. The embedding installer caches model files in the user's Chroma cache. Keep the service on loopback with one worker; it is a single-user workspace without accounts. Stop the server before backing up `data/`. The draft lives separately in browser storage, so download it before clearing site data.
+
+### Hosted 2.0 architecture notes
+
+- `backend/pilot.py`: JWT verification against Supabase, email allowlist, fail-closed configuration, per-request temporary PDF directories and quota gating through `WorkspaceMiddleware`. Public routes are only `/api/config` and Supabase Auth/Storage from the browser.
+- `backend/db/database.py`: in `PILOT` mode each authenticated UUID gets schema `review_<uuid>` in Postgres. Provisioning runs lazily per schema; every SQLModel `Session` transaction runs `SET LOCAL search_path` so foreign keys stay inside that schema (SQLAlchemy's `schema_translate_map` does not qualify FK targets). Daily quotas live on the same schema.
+- `backend/services/pg_vectors.py`: per-user `chunks` table using pgvector (`vector(384)`) and the same local MiniLM ONNX embeddings as the local edition. `vector_store.py` keeps ChromaDB on the local path and switches to pgvector in `PILOT` mode.
+- `backend/services/browser_model.py` and `frontend/src/api/browserModel.ts`: an authenticated per-tab WebSocket relay for `@mlc-ai/web-llm` WebGPU inference (Qwen 2.5 1.5B). Hosted Ollama calls are serialized with one process-wide semaphore.
+- `backend/routers/draft.py` and `ReviewDraft`: signed-in users can persist one draft in their workspace; local mode still uses browser storage.
+- Hosted model weights live in an Ollama volume (or an external `OLLAMA_SERVICE_URL`), never in Git or the app image. The app image pre-caches MiniLM embeddings at build time.
+- Startup command stays one worker (`uvicorn ... --workers 1`) because browser WebSocket channels, quotas and provisioning locks are process-local.
 
 ## API reference
 
@@ -99,6 +118,10 @@ Paths below are relative to `/api`. JSON is used except where noted.
 | POST | `/table/extract/{paper_id}` | Fill missing fields for one study |
 | GET | `/table/export/{fmt}` | Download `csv`, `md` or `tex` |
 | POST | `/draft` | Generate a review with optional `focus` |
+| GET / PUT | `/draft` | Read or save the signed-in user's draft (`{ "content": "…" }`, hosted edition) |
+| GET | `/config` | Public runtime mode/readiness (`{ "pilot": false }` locally; no secrets) |
+| POST / DELETE | `/session` | Hosted-only: set the short-lived file-download cookie or clear it |
+| WS | `/inference` | Hosted-only: authenticated browser WebGPU model relay |
 
 ## Verification
 
@@ -106,9 +129,10 @@ After installing the embedding model, run:
 
 ```sh
 python -m unittest backend.tests.test_workflow
+python -m unittest backend.tests.test_pilot
 npm --prefix frontend run build
 ```
 
-The workflow test generates two PDFs and uses isolated SQLite and Chroma stores. It checks retrieval scope, citations, invalid JSON recovery, manual cell preservation, exports, synthesis inputs and deletion. It substitutes deterministic generation by default. To exercise your configured model, set `$env:LITFLOW_LIVE='1'` in PowerShell or `export LITFLOW_LIVE=1` in a POSIX shell before running the test.
+The workflow test generates two PDFs and uses isolated SQLite and Chroma stores. It checks retrieval scope, citations, invalid JSON recovery, manual cell preservation, exports, synthesis inputs and deletion. It substitutes deterministic generation by default. To exercise your configured model, set `$env:LITFLOW_LIVE='1'` in PowerShell or `export LITFLOW_LIVE=1` in a POSIX shell before running the test. The pilot test suite uses mocked Supabase verification, provisioning and quotas to check the hosted request boundary without external services; [DEPLOYMENT.md](DEPLOYMENT.md) includes the live Supabase smoke-test checklist.
 
 If the sidebar reports **Model not found**, compare `.env` with `ollama list`. For **Offline**, check the inference server and its `/v1` URL. Increase `LOCAL_LLM_TIMEOUT` for slow local hardware. Missing embeddings can be installed with `python -m backend.services.vector_store` before going offline.

@@ -41,7 +41,7 @@ def _terms(text: str) -> set[str]:
 
 def _catalog(paper_id: str) -> list[dict]:
     # Lazy indexing works for libraries uploaded before figure search existed, including empty results.
-    with _index_lock, Session(database.engine) as db:
+    with _index_lock, Session(database.workspace()) as db:
         cached = db.get(FigureIndex, paper_id)
         if cached:
             return cached.items

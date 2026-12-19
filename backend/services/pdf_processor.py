@@ -6,12 +6,18 @@ import pymupdf
 
 from backend.config import settings
 from backend.schemas import Metadata
+from backend.pilot import identity, storage
 
 # PyMuPDF cannot safely access documents from multiple threads at once.
 pdf_lock = Lock()
 
 
-def path_for(paper_id: str) -> Path:
+def path_for(paper_id: str, *, fetch: bool = True) -> Path:
+    if settings.pilot:
+        path = identity.get().folder / f'{paper_id}.pdf'
+        if fetch and not path.exists():
+            path.write_bytes(storage('GET', paper_id))
+        return path
     return settings.data_dir / 'papers' / f'{paper_id}.pdf'
 
 

@@ -9,6 +9,8 @@ from sqlmodel import select
 from backend.db.database import DB, chronological, require_paper
 from backend.db.models import FigureIndex, Paper
 from backend.schemas import Metadata
+from backend.config import settings
+from backend.pilot import storage
 from backend.services import figure_extractor, pdf_processor, vector_store
 
 router = APIRouter(prefix='/papers')
@@ -40,11 +42,17 @@ def upload(file: UploadFile, db: DB):
         raise HTTPException(503, 'Install embeddings first: python -m backend.services.vector_store')
     digest = sha256(data).hexdigest()
     with write_lock:
+        if settings.pilot and len(db.exec(select(Paper.id)).all()) >= settings.paper_limit:
+            raise HTTPException(409, 'Paper limit reached. Delete a paper before uploading another.')
         if db.exec(select(Paper).where(Paper.digest == digest)).first():
             raise HTTPException(409, 'This PDF is already in your library.')
         paper = Paper(**metadata.model_dump(), filename=filename, pages=len(pages), digest=digest)
-        path = pdf_processor.path_for(paper.id)
+        path = pdf_processor.path_for(paper.id, fetch=False)
+        stored = False
         try:
+            if settings.pilot:
+                storage('POST', paper.id, data)
+                stored = True
             path.write_bytes(data)
             vector_store.index(paper.id, pdf_processor.chunks(pages))
             db.add(paper)
@@ -53,6 +61,8 @@ def upload(file: UploadFile, db: DB):
             db.rollback()
             path.unlink(missing_ok=True)
             vector_store.delete(paper.id)
+            if stored:
+                storage('DELETE', paper.id)
             raise HTTPException(500, 'Could not index this paper. Check storage and embeddings.') from exc
     return paper
 
@@ -89,7 +99,9 @@ def figure(paper_id: str, index: int, db: DB, original: bool = False):
 def remove(paper_id: str, db: DB):
     with write_lock:
         paper = require_paper(db, paper_id)
+        if settings.pilot:
+            storage('DELETE', paper.id)
         vector_store.delete(paper.id)
         db.delete(paper)
         db.commit()
-        pdf_processor.path_for(paper.id).unlink(missing_ok=True)
+        pdf_processor.path_for(paper.id, fetch=False).unlink(missing_ok=True)

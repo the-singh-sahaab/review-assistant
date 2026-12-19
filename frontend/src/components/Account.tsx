@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react'
+import type { Session, SupabaseClient } from '@supabase/supabase-js'
+import { api, authorize } from '../api'
+import { browserName, connectBrowser } from '../api/browserModel'
+import App from '../App'
+
+export type Profile = { name:string; email:string; logout():Promise<void>; edit():Promise<void> }
+
+export default function Account() {
+  const [local,setLocal] = useState(false)
+  const [auth,setAuth] = useState<SupabaseClient>()
+  const [profile,setProfile] = useState<Profile>()
+  const [email,setEmail] = useState('')
+  const [notice,setNotice] = useState('Connecting…')
+  const [models,setModels] = useState<string[]>()
+  const [busy,setBusy] = useState(false)
+  useEffect(() => {
+    let dispose: (()=>void) | undefined
+    async function init() {
+      const config = await (await fetch('/api/config')).json()
+      if (!config.pilot) return setLocal(true)
+      if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
+      const {createClient} = await import('@supabase/supabase-js')
+      const client = createClient(config.url,config.key)
+      setAuth(client)
+      setNotice('')
+      let active = ''
+      async function sessionChanged(session:Session|null) {
+        if(!session) {
+          if(active) location.reload()
+          return
+        }
+        const {user,access_token} = session
+        if(active && active !== user.id) return location.reload()
+        authorize(access_token)
+        const first = !active
+        active = user.id
+        try {
+          await api.session()
+          if(!first) return
+          const status = await api.health()
+          const name = user.user_metadata.display_name || user.user_metadata.full_name || user.email
+          const logout = async () => {
+            await api.logout().catch(()=>undefined)
+            await client.auth.signOut({scope:'local'})
+            location.reload()
+          }
+          const edit = async () => {
+            const display_name = prompt('Display name', name)?.trim().slice(0,60)
+            if(!display_name) return
+            const result = await client.auth.updateUser({data:{display_name}})
+            if(result.error) return alert(result.error.message)
+            setProfile(p => p && {...p,name:display_name})
+          }
+          if(!user.user_metadata.onboarded || status.model === browserName || status.state === 'missing')
+            setModels(status.models)
+          setNotice('')
+          setProfile({name,email:user.email!,logout,edit})
+        } catch(e) {
+          setNotice((e as Error).message)
+        }
+      }
+      const {data} = client.auth.onAuthStateChange((_event, session) => {void sessionChanged(session)})
+      dispose = () => data.subscription.unsubscribe()
+    }
+    init().catch(()=>setNotice('Unable to connect to the LitFlow server.'))
+    return () => dispose?.()
+  },[])
+
+  async function choose(model:string) {
+    setBusy(true)
+    try {
+      if(model === browserName) await connectBrowser(setNotice)
+      await api.selectModel(model)
+      await auth!.auth.updateUser({data:{onboarded:true}})
+      setModels(undefined)
+    } catch(e) {setNotice((e as Error).message)}
+    finally {setBusy(false)}
+  }
+
+  if(local) return <App/>
+  if(profile && !models) return <App profile={profile}/>
+  return <main className="min-h-screen grid place-items-center p-5">
+    <div className="surface w-full max-w-lg p-7 space-y-5">
+      <img src="/book.svg" width={90} alt=""/>
+      <h1 className="text-3xl font-semibold">{models ? 'Choose your model' : 'LitFlow · Private pilot'}</h1>
+      {models ? <>
+        <p>PDFs, the search index, saved conversations and drafts are stored in your online workspace. Hosted models run on our server.</p>
+        <p className="text-muted">Browser mode runs generation on this device using WebGPU. It downloads about 1 GB once, subject to browser cache eviction. Prompts and outputs still pass through the workspace server.</p>
+        {models.map(m => <button key={m} className="secondary w-full" disabled={busy} onClick={()=>choose(m)}>
+          {m===browserName ? m : `Hosted · ${m}`}
+        </button>)}
+        <button className="link" onClick={profile?.logout}>Sign out</button>
+      </> : auth && <>
+        <p className="text-muted">Use your invited email address to access your research workspace.</p>
+        <form className="space-y-3" onSubmit={async e=>{
+          e.preventDefault()
+          const result = await auth.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin}})
+          setNotice(result.error?.message || 'Check your email for a sign-in link.')
+        }}>
+          <input required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
+          <button className="primary w-full">Email me a sign-in link</button>
+        </form>
+        <button className="secondary w-full" onClick={()=>auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin}})}>Continue with Google</button>
+        {notice && <button className="link" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
+      </>}
+      <p role="status" className="text-accent">{notice}</p>
+    </div>
+  </main>
+}
