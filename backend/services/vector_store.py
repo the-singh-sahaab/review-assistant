@@ -9,6 +9,10 @@ from backend.services import pg_vectors
 
 
 def ready() -> bool:
+    if settings.pilot:
+        # Hosted mode has no manual install step: the pgvector encoder downloads
+        # MiniLM on first use (warmed up at startup in main.py).
+        return True
     folder = ONNXMiniLM_L6_V2.DOWNLOAD_PATH / 'onnx'
     return all((folder / f).is_file() for f in ('model.onnx', 'tokenizer.json', 'config.json',
                                                'special_tokens_map.json', 'tokenizer_config.json', 'vocab.txt'))

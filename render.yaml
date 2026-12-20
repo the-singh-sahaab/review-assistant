@@ -7,7 +7,9 @@ services:
     runtime: python
     region: oregon
     plan: free
-    buildCommand: pip install -r backend/requirements.txt && python -m backend.services.vector_store
+    # No embedding pre-cache here: files outside the project dir do not survive
+    # into the runtime, so the app downloads MiniLM at startup instead (main.py).
+    buildCommand: pip install -r backend/requirements.txt
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
     healthCheckPath: /api/config
     envVars:

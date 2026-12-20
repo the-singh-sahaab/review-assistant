@@ -1,4 +1,6 @@
+import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -17,9 +19,20 @@ from backend.routers import chat, draft, models, papers, pins, table
 from backend.services import llm_client
 
 
+def _warm_embeddings() -> None:
+    # Download the MiniLM model once at boot so the first upload does not pay for it.
+    try:
+        from backend.services import pg_vectors
+        pg_vectors.encode(['LitFlow embedding warmup'])
+    except Exception:
+        logging.getLogger(__name__).warning('Embedding warmup failed; first use will retry.', exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     initialize()
+    if settings.pilot:
+        threading.Thread(target=_warm_embeddings, daemon=True).start()
     async with llm_client.connection():
         yield
 
