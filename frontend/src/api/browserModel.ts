@@ -1,4 +1,5 @@
-import type { MLCEngine } from '@mlc-ai/web-llm'
+// Static import for the same CDN reason as in Account.tsx (no dynamic chunks).
+import { CreateMLCEngine, type MLCEngine } from '@mlc-ai/web-llm'
 import { API_BASE, accessToken, tab } from './index'
 
 export const browserName = 'Browser · Qwen 2.5 1.5B'
@@ -10,7 +11,6 @@ export async function connectBrowser(progress: (message:string) => void) {
   if (!('gpu' in navigator)) throw new Error('WebGPU is unavailable. Use a hosted model or a WebGPU browser.')
   if (!engine) {
     await navigator.storage?.persist?.().catch(() => false)
-    const { CreateMLCEngine } = await import('@mlc-ai/web-llm')
     engine = await CreateMLCEngine('Qwen2.5-1.5B-Instruct-q4f16_1-MLC', {
       initProgressCallback: ({text}) => progress(text),
     }, {context_window_size: 8192})

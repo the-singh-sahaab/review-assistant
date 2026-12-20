@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
+// Static (not dynamic) import: on Hugging Face Spaces the bundle is served from a
+// CDN whose unsigned sibling-chunk URLs refuse dynamic imports. See DEPLOYMENT.md.
+import { createClient } from '@supabase/supabase-js'
 import { API_BASE, api, authorize } from '../api'
 import { browserName, connectBrowser } from '../api/browserModel'
 import { LoaderCircle } from 'lucide-react'
@@ -17,6 +20,7 @@ export default function Account() {
   const [busy,setBusy] = useState(false)
   useEffect(() => {
     let dispose: (()=>void) | undefined
+    let stage = 'server config'
     async function init() {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 90000)
@@ -24,7 +28,7 @@ export default function Account() {
       clearTimeout(timer)
       if (!config.pilot) return setLocal(true)
       if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
-      const {createClient} = await import('@supabase/supabase-js')
+      stage = 'sign-in setup'
       const client = createClient(config.url,config.key)
       setAuth(client)
       setNotice('')
@@ -67,7 +71,7 @@ export default function Account() {
       const {data} = client.auth.onAuthStateChange((_event, session) => {void sessionChanged(session)})
       dispose = () => data.subscription.unsubscribe()
     }
-    init().catch(()=>setNotice('Could not reach the server yet. The free server may be waking up — wait a minute and reload the page.'))
+    init().catch((e)=>{console.error('[litflow] startup failed during', stage, e); setNotice('Could not reach the server yet (' + stage + ': ' + String((e as Error)?.message || e).slice(0,90) + '). The free server may be waking up — wait a minute and reload the page.')})
     return () => dispose?.()
   },[])
 

@@ -93,7 +93,7 @@ Free PaaS tiers often sleep or cap RAM; for reliable shared inference, use a VPS
 
 No containers: the frontend and backend are deployed separately.
 
-- **Frontend — Hugging Face Static Space (free).** Build with the backend URL baked in, then push `frontend/dist` (plus a `README.md` whose frontmatter says `sdk: static`). Push via git + LFS (`assets/*.js`, `*.woff2`): the Hub commit API rejects the minified bundles as binary files. Static Spaces are served from `https://<user>-<space>.static.hf.space`.
+- **Frontend — Hugging Face Static Space (free).** Build with the backend URL baked in, then push `frontend/dist` (plus a `README.md` whose frontmatter says `sdk: static`). Push via git + LFS (`assets/*.js`, `*.woff2`): the Hub commit API rejects the minified bundles as binary files. Static Spaces are served from `https://<user>-<space>.static.hf.space`. Keep imports static (Supabase, WebLLM, viz): HF serves LFS files from a signed CDN, and dynamic-import chunks resolve against that CDN base without a signature and fail to load — this caused a blank/error page in testing. The CSP in `frontend/index.html` therefore also allows `https://*.hf.co` scripts and fonts.
 
   ```sh
   VITE_API_BASE=https://<backend-url> npm --prefix frontend run build

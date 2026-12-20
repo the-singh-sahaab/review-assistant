@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Copy, Download, ExternalLink, Workflow } from 'lucide-react'
+// Static import: dynamic chunks cannot load from the HF CDN (see Account.tsx).
+import { instance } from '@viz-js/viz'
 import { api } from '../api'
 import type { DiagramLink, Visual } from '../types'
 
@@ -70,7 +72,6 @@ function Picture({
 }
 
 async function render(links: DiagramLink[]) {
-  const { instance } = await import('@viz-js/viz')
   const viz = await instance()
   const labels = [...new Set(links.flatMap((link) => [link.start, link.end]))]
   const node = (label: string) => `n${labels.indexOf(label)}`
