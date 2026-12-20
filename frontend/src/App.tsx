@@ -49,7 +49,7 @@ export default function App({profile}: {profile?:Profile}) {
   const report = (e: unknown) =>
     setError(
       e instanceof TypeError
-        ? 'Cannot reach LitFlow. Check the local backend.'
+        ? 'Cannot reach the server right now (' + e.message + '). The free server may be restarting or waking up — wait a moment and reload.'
         : e instanceof Error
           ? e.message
           : String(e),

@@ -28,8 +28,8 @@ def store(paper_id: str, kind: str, parts: list[tuple[int, str]]):
     with postgres().begin() as conn:
         conn.execute(text(f'DELETE FROM {schema}.chunks WHERE paper_id=:paper AND kind=:kind'),
                      {'paper': paper_id, 'kind': kind})
-    for offset in range(0, len(parts), 32):
-        batch = parts[offset:offset+32]
+    for offset in range(0, len(parts), 16):
+        batch = parts[offset:offset+16]
         vectors = encode([body for _, body in batch])
         rows = [dict(paper=paper_id, kind=kind, idx=offset+i, page=page, body=body,
                      embedding=json.dumps(vectors[i].tolist())) for i, (page, body) in enumerate(batch)]

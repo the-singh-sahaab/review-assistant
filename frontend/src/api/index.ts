@@ -11,7 +11,7 @@ export function authorize(token: string) {
 
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
-  const response = await fetch(API_BASE + '/api' + path, {
+  const doFetch = () => fetch(API_BASE + '/api' + path, {
     method,
     signal,
     headers: {
@@ -20,6 +20,15 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
     },
     body: form ? body : JSON.stringify(body),
   })
+  let response
+  try {
+    response = await doFetch()
+  } catch (e) {
+    // Reads are safe to retry once: free servers drop connections while waking/restarting.
+    if (method !== 'GET' || signal?.aborted) throw e
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    response = await doFetch()
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     throw new Error(
