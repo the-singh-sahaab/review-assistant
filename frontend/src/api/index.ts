@@ -1,5 +1,8 @@
 import type { ChatEvent, Grid, Health, Message, Metadata, Mode, Note, Paper, Pin } from '../types'
 
+// Empty for same-origin hosting; set at build time when the API lives on another domain.
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
 export const tab = crypto.randomUUID()
 export let accessToken = ''
 export function authorize(token: string) {
@@ -8,7 +11,7 @@ export function authorize(token: string) {
 
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
-  const response = await fetch('/api' + path, {
+  const response = await fetch(API_BASE + '/api' + path, {
     method,
     signal,
     headers: {
@@ -53,8 +56,8 @@ export const api = {
   },
   update: (id: string, data: Metadata) => json<Paper>(`/papers/${id}`, 'PUT', data),
   remove: (id: string) => request(`/papers/${id}`, 'DELETE'),
-  pdf: (id: string, page = 1) => `/api/papers/${id}/pdf#page=${page}`,
-  figure: (id: string, index: number) => `/api/papers/${id}/figures/${index}`,
+  pdf: (id: string, page = 1) => `${API_BASE}/api/papers/${id}/pdf#page=${page}`,
+  figure: (id: string, index: number) => `${API_BASE}/api/papers/${id}/figures/${index}`,
   history: (id: string) => json<Message[]>(`/chat/${id}/history`),
   clearHistory: (id: string) => request(`/chat/${id}/history`, 'DELETE'),
   pins: () => json<Pin[]>('/pins'),

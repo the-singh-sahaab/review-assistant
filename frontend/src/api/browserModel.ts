@@ -1,5 +1,5 @@
 import type { MLCEngine } from '@mlc-ai/web-llm'
-import { accessToken, tab } from './index'
+import { API_BASE, accessToken, tab } from './index'
 
 export const browserName = 'Browser · Qwen 2.5 1.5B'
 let socket: WebSocket | undefined
@@ -16,7 +16,10 @@ export async function connectBrowser(progress: (message:string) => void) {
     }, {context_window_size: 8192})
   }
   progress('Connecting browser model…')
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/inference`)
+  const wsUrl = API_BASE
+    ? `${API_BASE.replace(/^http/, 'ws')}/inference`
+    : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/inference`
+  const ws = new WebSocket(wsUrl)
   socket = ws
   await new Promise<void>((resolve,reject) => {
     ws.onopen = () => ws.send(JSON.stringify({token:accessToken, tab}))

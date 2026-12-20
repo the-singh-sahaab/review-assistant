@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Download, ListPlus, LoaderCircle, Plus, Sparkles, X } from 'lucide-react'
-import { api } from '../api'
+import { API_BASE, api } from '../api'
 import type { Grid, Paper, Report } from '../types'
 import { EmptyLibrary } from './TimelineView'
 
@@ -187,7 +187,7 @@ export default function ComparisonTable({ papers, grid, setGrid, open, report, u
             {Object.entries({ csv: 'CSV', md: 'Markdown', tex: 'LaTeX' }).map(([ext, label]) => (
               <a
                 className="hover:text-accent text-white"
-                href={`/api/table/export/${ext}`}
+                href={`${API_BASE}/api/table/export/${ext}`}
                 key={ext}
                 download
               >

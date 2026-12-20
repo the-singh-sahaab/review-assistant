@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     paper_limit: int = Field(default=12, ge=1)
     container_ollama: bool = False
     ollama_service_url: str = ''
+    # Extra Host headers for split hosting (backend domain differs from APP_ORIGIN).
+    allowed_hosts: str = ''
 
     @field_validator('local_llm_base_url')
     @classmethod

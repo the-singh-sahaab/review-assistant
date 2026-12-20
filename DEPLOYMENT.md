@@ -89,6 +89,20 @@ Hugging Face rejected free Docker Space creation for this account (`PaymentRequi
 
 Free PaaS tiers often sleep or cap RAM; for reliable shared inference, use a VPS or an always-on free-tier VM capable of running Docker Compose. Any hosting decision that requires payment should be made explicitly before deploying.
 
+## 4b. No-Docker split hosting (current path)
+
+No containers: the frontend and backend are deployed separately.
+
+- **Frontend — Hugging Face Static Space (free).** Build with the backend URL baked in, then push `frontend/dist` (plus a `README.md` whose frontmatter says `sdk: static`). Push via git + LFS (`assets/*.js`, `*.woff2`): the Hub commit API rejects the minified bundles as binary files. Static Spaces are served from `https://<user>-<space>.static.hf.space`.
+
+  ```sh
+  VITE_API_BASE=https://<backend-url> npm --prefix frontend run build
+  ```
+
+- **Backend — Render blueprint (native Python, no Docker).** Dashboard → **New → Blueprint**, select branch `lightflow-2.0`. [`render.yaml`](render.yaml) installs `backend/requirements.txt`, pre-caches embeddings, and starts one Uvicorn worker; health check is `/api/config`. Fill the prompted variables (`APP_ORIGIN` = the frontend's `*.static.hf.space` origin, `ALLOWED_HOSTS` = the backend's own `*.onrender.com` hostname, plus the Supabase values from §1–2). Hugging Face Gradio/Docker Spaces return 402 on free accounts (verified), so HF hosts only the static frontend.
+- **Supabase:** create the project, run `supabase/setup.sql`, and set **Authentication → URL Configuration** Site/Redirect URL to the frontend origin above.
+- Render's free web service has 512 MB RAM. If the worker is OOM-killed during embedding/OCR, upgrade the instance or move the same start command to another host (Koyeb/Fly); nothing else changes.
+
 ## 5. Browser-local inference (optional, no GPU server)
 
 After sign-in, choose **Browser · Qwen 2.5 1.5B**:

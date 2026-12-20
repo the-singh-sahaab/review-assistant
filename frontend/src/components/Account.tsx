@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
-import { api, authorize } from '../api'
+import { API_BASE, api, authorize } from '../api'
 import { browserName, connectBrowser } from '../api/browserModel'
 import App from '../App'
 
@@ -17,7 +17,7 @@ export default function Account() {
   useEffect(() => {
     let dispose: (()=>void) | undefined
     async function init() {
-      const config = await (await fetch('/api/config')).json()
+      const config = await (await fetch(API_BASE + '/api/config')).json()
       if (!config.pilot) return setLocal(true)
       if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
       const {createClient} = await import('@supabase/supabase-js')

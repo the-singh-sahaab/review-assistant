@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,24 +35,34 @@ def public_config(response: Response):
 
 if settings.pilot:
     app.add_middleware(WorkspaceMiddleware)
-    # Loopback names keep the container health check working; public Host values are
-    # still restricted to the configured APP_ORIGIN hostname.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(dict.fromkeys([
-        urlsplit(settings.app_origin).hostname, 'localhost', '127.0.0.1',
-    ])))
+    # Loopback names keep health checks working. In split hosting the backend's own
+    # public hostname differs from APP_ORIGIN (the frontend), so allow it explicitly
+    # via ALLOWED_HOSTS or the host-specific environment variable set by the platform.
+    hosts = [urlsplit(settings.app_origin).hostname, 'localhost', '127.0.0.1',
+             *(host.strip() for host in settings.allowed_hosts.split(',') if host.strip()),
+             os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')]
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=[host for host in dict.fromkeys(hosts) if host])
+    # Added last so it wraps the auth middleware and can answer preflight requests
+    # from the separately hosted frontend before any token check runs.
+    app.add_middleware(CORSMiddleware, allow_origins=[settings.app_origin],
+                       allow_methods=['GET', 'POST', 'DELETE', 'PUT'],
+                       allow_headers=['Authorization', 'Content-Type', 'X-Tab'])
     app.websocket('/inference')(connect)
 
     @app.post('/api/session')
     def file_session(response: Response):
-        # Native PDF, PNG and CSV links cannot attach an Authorization header.
+        # Native PDF, PNG and CSV links cannot attach an Authorization header. Lax (not
+        # Strict) so top-level navigations from a separately hosted frontend still carry
+        # it; writes always require the bearer header, so this stays read-only.
         response.set_cookie('review_files', identity.get().token, max_age=3600, httponly=True,
-                            samesite='strict', secure=settings.app_origin.startswith('https:'), path='/api/')
+                            samesite='lax', secure=settings.app_origin.startswith('https:'), path='/api/')
         return {'user': str(identity.get().user)}
 
     @app.delete('/api/session')
     def sign_out(response: Response):
         response.delete_cookie('review_files', path='/api/', httponly=True,
-                               secure=settings.app_origin.startswith('https:'), samesite='strict')
+                               secure=settings.app_origin.startswith('https:'), samesite='lax')
         return {'ok': True}
 else:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])

@@ -1,0 +1,36 @@
+# Render blueprint for the LitFlow backend (native Python, no Docker).
+# Import via Dashboard → New → Blueprint, select branch `lightflow-2.0`, then fill
+# the prompted environment variables (Supabase values + your frontend origin).
+services:
+  - type: web
+    name: litflow-api
+    runtime: python
+    region: oregon
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt && python -m backend.services.vector_store
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
+    healthCheckPath: /api/config
+    envVars:
+      - key: PILOT
+        value: "true"
+      - key: APP_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+        secret: true
+      - key: PILOT_EMAILS
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: LOCAL_LLM_MODEL
+        value: llama3.2:3b
+      - key: LOCAL_LLM_TIMEOUT
+        value: "300"
+      - key: DAILY_GENERATIONS
+        value: "40"
+      - key: PAPER_LIMIT
+        value: "12"
