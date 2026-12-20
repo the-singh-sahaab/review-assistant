@@ -109,7 +109,7 @@ export default function Account() {
           <input required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
           <button className="primary w-full">Email me a sign-in link</button>
         </form>
-        <button className="secondary w-full" onClick={()=>auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin}})}>Continue with Google</button>
+{/* Google button removed: the Supabase Google provider is disabled, so it lands on a JSON error page. Re-add once the provider is enabled. */}
         {notice && <button className="link" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
       </>}
       <p role="status" className="text-accent flex items-center gap-2">{notice && (notice.includes('Connecting') || notice.includes('waking')) && <LoaderCircle className="animate-spin shrink-0" size={16}/>}{notice}</p>
