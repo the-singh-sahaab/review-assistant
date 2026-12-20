@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
 import { API_BASE, api, authorize } from '../api'
 import { browserName, connectBrowser } from '../api/browserModel'
+import { LoaderCircle } from 'lucide-react'
 import App from '../App'
 
 export type Profile = { name:string; email:string; logout():Promise<void>; edit():Promise<void> }
@@ -11,13 +12,16 @@ export default function Account() {
   const [auth,setAuth] = useState<SupabaseClient>()
   const [profile,setProfile] = useState<Profile>()
   const [email,setEmail] = useState('')
-  const [notice,setNotice] = useState('Connecting…')
+  const [notice,setNotice] = useState('Connecting to the server… the first wake-up can take a minute')
   const [models,setModels] = useState<string[]>()
   const [busy,setBusy] = useState(false)
   useEffect(() => {
     let dispose: (()=>void) | undefined
     async function init() {
-      const config = await (await fetch(API_BASE + '/api/config')).json()
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 90000)
+      const config = await (await fetch(API_BASE + '/api/config', {signal: controller.signal})).json()
+      clearTimeout(timer)
       if (!config.pilot) return setLocal(true)
       if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
       const {createClient} = await import('@supabase/supabase-js')
@@ -63,7 +67,7 @@ export default function Account() {
       const {data} = client.auth.onAuthStateChange((_event, session) => {void sessionChanged(session)})
       dispose = () => data.subscription.unsubscribe()
     }
-    init().catch(()=>setNotice('Unable to connect to the LitFlow server.'))
+    init().catch(()=>setNotice('Could not reach the server yet. The free server may be waking up — wait a minute and reload the page.'))
     return () => dispose?.()
   },[])
 
@@ -104,7 +108,7 @@ export default function Account() {
         <button className="secondary w-full" onClick={()=>auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin}})}>Continue with Google</button>
         {notice && <button className="link" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
       </>}
-      <p role="status" className="text-accent">{notice}</p>
+      <p role="status" className="text-accent flex items-center gap-2">{notice && (notice.includes('Connecting') || notice.includes('waking')) && <LoaderCircle className="animate-spin shrink-0" size={16}/>}{notice}</p>
     </div>
   </main>
 }
