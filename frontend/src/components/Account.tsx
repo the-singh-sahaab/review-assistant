@@ -15,6 +15,7 @@ export default function Account() {
   const [auth,setAuth] = useState<SupabaseClient>()
   const [profile,setProfile] = useState<Profile>()
   const [email,setEmail] = useState('')
+  const [password,setPassword] = useState('')
   const [notice,setNotice] = useState('Connecting to the server… the first wake-up can take a minute')
   const [models,setModels] = useState<string[]>()
   const [busy,setBusy] = useState(false)
@@ -107,7 +108,13 @@ export default function Account() {
           setNotice(result.error?.message || 'Check your email for a sign-in link.')
         }}>
           <input required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
+          <input type="password" placeholder="Password (only if you set one)" aria-label="Password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>
           <button className="primary w-full">Email me a sign-in link</button>
+          <button type="button" className="secondary w-full" onClick={async()=>{
+            if(!password) return setNotice('Type your password above, or use the email link instead.')
+            const result = await auth.auth.signInWithPassword({email,password})
+            if(result.error) setNotice(result.error.message + ' — if you have no password yet, create one in Supabase under Authentication → Users.')
+          }}>Sign in with password</button>
         </form>
 {/* Google button removed: the Supabase Google provider is disabled, so it lands on a JSON error page. Re-add once the provider is enabled. */}
         {notice && <button className="link" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
