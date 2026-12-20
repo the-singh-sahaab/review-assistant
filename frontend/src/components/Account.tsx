@@ -23,10 +23,22 @@ export default function Account() {
     let dispose: (()=>void) | undefined
     let stage = 'server config'
     async function init() {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 90000)
-      const config = await (await fetch(API_BASE + '/api/config', {signal: controller.signal})).json()
-      clearTimeout(timer)
+      // Free servers sleep when idle; retry a few times so wake-up is invisible.
+      let config: any
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 60000)
+        try {
+          config = await (await fetch(API_BASE + '/api/config', {signal: controller.signal})).json()
+          break
+        } catch (e) {
+          if (attempt === 3) throw e
+          setNotice(`Connecting to the server… waking it up (attempt ${attempt + 1} of 3)`)
+          await new Promise(resolve => setTimeout(resolve, 3000))
+        } finally {
+          clearTimeout(timer)
+        }
+      }
       if (!config.pilot) return setLocal(true)
       if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
       stage = 'sign-in setup'
