@@ -110,7 +110,6 @@ The full deployment guide, including Supabase SQL and split-hosting options, is 
    DATABASE_URL='postgresql://postgres.<ref>:<encoded-password>@<region>.pooler.supabase.com:6543/postgres'
    PILOT_EMAILS=owner@example.com,reviewer@example.com
    DAILY_GENERATIONS=40
-   PAPER_LIMIT=12
    LOCAL_LLM_MODEL=llama3.2:3b
    LOCAL_LLM_TIMEOUT=300
    APP_PORT=8080
@@ -161,7 +160,6 @@ The full deployment guide, including Supabase SQL and split-hosting options, is 
 | `DATABASE_URL` | empty | Hosted | Postgres/pgvector connection string; secret, server-only |
 | `PILOT_EMAILS` | empty | Hosted | Comma-separated allowlist of verified user emails |
 | `DAILY_GENERATIONS` | `40` | Hosted | Per-user daily limit for chat, table extraction and draft POSTs |
-| `PAPER_LIMIT` | `12` | Hosted | Per-workspace stored paper limit |
 | `CONTAINER_OLLAMA` | `false` | Compose | Uses `http://ollama:11434/v1` on the Compose network |
 | `OLLAMA_SERVICE_URL` | empty | Split hosting | Explicit Ollama base URL ending in `/v1`; overrides the loopback/Compose host |
 | `PORT` | `8080` | Container | Port Uvicorn listens on inside the container |
@@ -285,7 +283,7 @@ or user browser WebGPU engine (relayed per tab)
 | Authentication | None; loopback single-user app | Supabase JWT verified server-side + `PILOT_EMAILS` allowlist |
 | Model server | Loopback Ollama/llama.cpp | `http://ollama:11434/v1` or `OLLAMA_SERVICE_URL`; browser WebGPU option |
 | Draft persistence | Browser `localStorage` | `ReviewDraft` row in the user's schema |
-| Quotas | None | `DAILY_GENERATIONS` per user per UTC day; `PAPER_LIMIT` stored papers |
+| Quotas | None | `DAILY_GENERATIONS` per user per UTC day |
 | Static frontend | Served from `frontend/dist` or Vite dev proxy | Same FastAPI app container |
 
 ### 4.3 Three-layer evidence architecture

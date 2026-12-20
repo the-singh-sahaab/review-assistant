@@ -33,7 +33,6 @@ PILOT_EMAILS=owner@example.com,reviewer@example.com
 LOCAL_LLM_MODEL=llama3.2:3b
 LOCAL_LLM_TIMEOUT=300
 DAILY_GENERATIONS=40
-PAPER_LIMIT=12
 APP_PORT=8080
 ```
 
@@ -81,7 +80,7 @@ Hugging Face rejected free Docker Space creation for this account (`PaymentRequi
 1. **Model host:** run the `ollama` service on a machine or container service with a persistent volume and enough RAM. Never expose port 11434 to the public internet without your own authentication/proxy.
 2. **Web host:** build the root `Dockerfile` on a container service that runs one always-on process and allows WebSockets. Set:
    - `PILOT=true`, `APP_ORIGIN=https://your-public-origin`
-   - Supabase variables, `PILOT_EMAILS`, `DAILY_GENERATIONS`, `PAPER_LIMIT`
+   - Supabase variables, `PILOT_EMAILS`, `DAILY_GENERATIONS`
    - `OLLAMA_SERVICE_URL=https://models.internal.example/v1` (must end in `/v1` and be reachable from the web container)
    - Leave `CONTAINER_OLLAMA` unset/false.
    - Let the platform inject `PORT`; the Dockerfile listens on `${PORT:-8080}`. Health check is `GET /api/config`.
@@ -117,7 +116,7 @@ After sign-in, choose **Browser · Qwen 2.5 1.5B**:
 - **Authentication:** every `/api/*` route except `/api/config` verifies the Supabase JWT server-side, requires a confirmed email in `PILOT_EMAILS`, and extracts a UUID. Native PDF/figure downloads use a short-lived `HttpOnly`, `SameSite=Strict`, `/api/`-scoped cookie set after a bearer-authenticated `POST /api/session`; writes always require the bearer header.
 - **Per-user storage:** the first authenticated request lazily creates a Postgres schema `review_<user-uuid-hex>` and tables for papers, chats, pins, comparison cells, drafts and daily usage. Each transaction sets `LOCAL search_path` to that schema, so cross-user queries are structurally scoped. PDFs live at `<user-id>/<paper-id>.pdf` in the private Supabase bucket with owner-only RLS.
 - **Vectors:** one `chunks` table per user schema (created with `extensions.vector(384)`) stores text and figure embeddings from Chroma's local MiniLM ONNX function. Search and deletion filter by `paper_id` and only see the caller's schema.
-- **Quotas:** `DAILY_GENERATIONS` limits quota-bearing `POST` calls per user per UTC day (chat, table extraction and draft generation); `PAPER_LIMIT` caps stored papers per workspace. Existing chat history and notes can still be read.
+- **Quotas:** `DAILY_GENERATIONS` limits quota-bearing `POST` calls per user per UTC day (chat, table extraction and draft generation). Existing chat history and notes can still be read.
 - **Single worker:** the current pilot is designed for one Uvicorn worker. Quota provisioning uses process-local locks and browser WebSocket channels live in memory. Do not scale to multiple workers without moving those to shared state.
 - **What is stored:** uploaded PDFs in private object storage; extracted metadata, chat transcripts, pins, comparison cells, saved drafts and usage counters in the user's Postgres schema; WebLLM weights only in the user's browser. The operator can access server data, and the server sees prompts for both hosted and browser models. There is no end-to-end encryption.
 - **PDF pipeline:** parsing and rapid OCR happen in temporary files inside the web container's request lifecycle and are deleted after the response. Hosted paper uploads are capped at 50 MB (`storage` bucket limit) and 500 pages.

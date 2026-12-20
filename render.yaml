@@ -34,5 +34,3 @@ services:
         value: "300"
       - key: DAILY_GENERATIONS
         value: "40"
-      - key: PAPER_LIMIT
-        value: "12"

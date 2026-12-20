@@ -37,7 +37,6 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the Supabase Postgres connection string}
       PILOT_EMAILS: ${PILOT_EMAILS:?Set PILOT_EMAILS to a comma-separated invite allowlist}
       DAILY_GENERATIONS: ${DAILY_GENERATIONS:-40}
-      PAPER_LIMIT: ${PAPER_LIMIT:-12}
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-llama3.2:3b}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-300}
       OLLAMA_SERVICE_URL: ${OLLAMA_SERVICE_URL:-}

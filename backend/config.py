@@ -19,7 +19,6 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr('')
     pilot_emails: str = ''
     daily_generations: int = Field(default=40, ge=1)
-    paper_limit: int = Field(default=12, ge=1)
     container_ollama: bool = False
     ollama_service_url: str = ''
     # Extra Host headers for split hosting (backend domain differs from APP_ORIGIN).

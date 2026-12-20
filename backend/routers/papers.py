@@ -42,8 +42,6 @@ def upload(file: UploadFile, db: DB):
         raise HTTPException(503, 'Install embeddings first: python -m backend.services.vector_store')
     digest = sha256(data).hexdigest()
     with write_lock:
-        if settings.pilot and len(db.exec(select(Paper.id)).all()) >= settings.paper_limit:
-            raise HTTPException(409, 'Paper limit reached. Delete a paper before uploading another.')
         if db.exec(select(Paper).where(Paper.digest == digest)).first():
             raise HTTPException(409, 'This PDF is already in your library.')
         paper = Paper(**metadata.model_dump(), filename=filename, pages=len(pages), digest=digest)
