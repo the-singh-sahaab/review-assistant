@@ -1,9 +1,5 @@
 from functools import lru_cache
 
-import chromadb
-from chromadb.config import Settings
-from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
-
 from backend.config import settings
 from backend.services import pg_vectors
 
@@ -13,6 +9,7 @@ def ready() -> bool:
         # Hosted mode has no manual install step: the pgvector encoder downloads
         # MiniLM on first use (warmed up at startup in main.py).
         return True
+    from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
     folder = ONNXMiniLM_L6_V2.DOWNLOAD_PATH / 'onnx'
     return all((folder / f).is_file() for f in ('model.onnx', 'tokenizer.json', 'config.json',
                                                'special_tokens_map.json', 'tokenizer_config.json', 'vocab.txt'))
@@ -20,6 +17,9 @@ def ready() -> bool:
 
 @lru_cache(maxsize=1)
 def collection():
+    # Local mode only; hosted mode never imports ChromaDB (see pg_vectors).
+    import chromadb
+    from chromadb.config import Settings
     client = chromadb.PersistentClient(path=str(settings.data_dir / 'vectors'),
                                       settings=Settings(anonymized_telemetry=False))
     return client.get_or_create_collection('paper_chunks')
@@ -83,5 +83,6 @@ def search(question: str, paper_id: str | None) -> list[tuple[str, int, str]]:
 
 if __name__ == '__main__':
     # Explicit, one-time dependency setup. No documents are involved in this step.
+    from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
     ONNXMiniLM_L6_V2()(['LitFlow installation check'])
     print('Local embedding model ready:', ready())
