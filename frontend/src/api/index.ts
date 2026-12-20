@@ -21,13 +21,15 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
     body: form ? body : JSON.stringify(body),
   })
   let response
-  try {
-    response = await doFetch()
-  } catch (e) {
-    // Reads are safe to retry once: free servers drop connections while waking/restarting.
-    if (method !== 'GET' || signal?.aborted) throw e
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    response = await doFetch()
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await doFetch()
+      break
+    } catch (e) {
+      // Reads are safe to retry: free servers drop connections while waking/restarting.
+      if (method !== 'GET' || signal?.aborted || attempt === 3) throw e
+      await new Promise(resolve => setTimeout(resolve, attempt * 3000))
+    }
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
