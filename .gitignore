@@ -13,6 +13,7 @@ data/
 *.gguf
 *.safetensors
 *.onnx
+backend/services/_embeddings/
 *.bin
 *.ipynb
 node_modules/

@@ -7,14 +7,17 @@ services:
     runtime: python
     region: oregon
     plan: free
-    # No embedding pre-cache here: files outside the project dir do not survive
-    # into the runtime, so the app downloads MiniLM at startup instead (main.py).
-    buildCommand: pip install -r backend/requirements.txt
+    # Pre-cache MiniLM inside the project dir: files under $HOME do not survive
+    # from build to runtime on Render, which made the first upload wait for a
+    # ~90 MB download. EMBEDDING_CACHE_DIR below points the encoder at this copy.
+    buildCommand: pip install -r backend/requirements.txt && mkdir -p backend/services/_embeddings && curl -fsSL https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz -o /tmp/onnx.tar.gz && tar -xzf /tmp/onnx.tar.gz -C /tmp && cp /tmp/onnx/model.onnx /tmp/onnx/tokenizer.json backend/services/_embeddings/
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers
     healthCheckPath: /api/config
     envVars:
       - key: PILOT
         value: "true"
+      - key: EMBEDDING_CACHE_DIR
+        value: backend/services/_embeddings
       - key: APP_ORIGIN
         sync: false
       - key: SUPABASE_URL

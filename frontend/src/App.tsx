@@ -114,7 +114,16 @@ export default function App({profile}: {profile?:Profile}) {
       setUploading(`Indexing ${i + 1} of ${all.length}`)
       try {
         if (file.size > 50 * 1024 * 1024) throw new Error('Exceeds 50 MB.')
-        const paper = await api.upload(file)
+        let paper
+        try {
+          paper = await api.upload(file)
+        } catch (e) {
+          // A dropped connection often means the server finished anyway (or was
+          // waking/restarting); one retry covers both cases safely.
+          if (!(e instanceof TypeError)) throw e
+          await new Promise(resolve => setTimeout(resolve, 3000))
+          paper = await api.upload(file)
+        }
         setPapers((previous) => [paper, ...previous])
       } catch (e) {
         errors.push(`${file.name}: ${(e as Error).message}`)
