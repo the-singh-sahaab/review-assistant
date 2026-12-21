@@ -1,6 +1,5 @@
 import json
 import os
-from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
@@ -40,43 +39,47 @@ def _ensure_model_files() -> None:
     partial.unlink(missing_ok=True)
 
 
-@lru_cache(maxsize=1)
-def _encoder():
-    _ensure_model_files()
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-    tokenizer = Tokenizer.from_file(str(_MODEL_DIR / 'tokenizer.json'))
-    tokenizer.enable_truncation(max_length=512)
-    session = ort.InferenceSession(str(_MODEL_DIR / 'model.onnx'), providers=['CPUExecutionProvider'])
-    return tokenizer, session
-
-
 def encode(texts: list[str]) -> list[list[float]]:
     # The worker handles uploads and figure indexing on its thread pool; keep the
-    # tokenizer/ONNX invocation one at a time.
+    # tokenizer/ONNX invocation one at a time. The session is created per call and
+    # released afterwards: a permanently loaded session plus a request exceeds
+    # Render's 512 MB free-instance limit and the worker gets killed mid-upload.
+    import gc
     import numpy as np
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
     with _encode_lock:
-        tokenizer, session = _encoder()
-        encoded = tokenizer.encode_batch(list(texts))
-        width = max(len(item.ids) for item in encoded)
-        input_ids = np.zeros((len(encoded), width), dtype=np.int64)
-        attention = np.zeros((len(encoded), width), dtype=np.int64)
-        token_types = np.zeros((len(encoded), width), dtype=np.int64)
-        for row, item in enumerate(encoded):
-            input_ids[row, :len(item.ids)] = item.ids
-            attention[row, :len(item.attention_mask)] = item.attention_mask
-        feed = {}
-        if 'input_ids' in (names := {spec.name for spec in session.get_inputs()}):
-            feed['input_ids'] = input_ids
-        if 'attention_mask' in names:
-            feed['attention_mask'] = attention
-        if 'token_type_ids' in names:
-            feed['token_type_ids'] = token_types
-        output = session.run(None, feed)[0]
-        mask = attention[:, :, None].astype(np.float32)
-        pooled = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1e-9)
-        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
-        return (pooled / np.maximum(norms, 1e-12)).tolist()
+        _ensure_model_files()
+        tokenizer = Tokenizer.from_file(str(_MODEL_DIR / 'tokenizer.json'))
+        tokenizer.enable_truncation(max_length=512)
+        options = ort.SessionOptions()
+        options.enable_mem_pattern = False
+        session = ort.InferenceSession(str(_MODEL_DIR / 'model.onnx'), sess_options=options,
+                                       providers=['CPUExecutionProvider'])
+        try:
+            encoded = tokenizer.encode_batch(list(texts))
+            width = max(len(item.ids) for item in encoded)
+            input_ids = np.zeros((len(encoded), width), dtype=np.int64)
+            attention = np.zeros((len(encoded), width), dtype=np.int64)
+            token_types = np.zeros((len(encoded), width), dtype=np.int64)
+            for row, item in enumerate(encoded):
+                input_ids[row, :len(item.ids)] = item.ids
+                attention[row, :len(item.attention_mask)] = item.attention_mask
+            feed = {}
+            if 'input_ids' in (names := {spec.name for spec in session.get_inputs()}):
+                feed['input_ids'] = input_ids
+            if 'attention_mask' in names:
+                feed['attention_mask'] = attention
+            if 'token_type_ids' in names:
+                feed['token_type_ids'] = token_types
+            output = session.run(None, feed)[0]
+            mask = attention[:, :, None].astype(np.float32)
+            pooled = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1e-9)
+            norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+            return (pooled / np.maximum(norms, 1e-12)).tolist()
+        finally:
+            del session, tokenizer
+            gc.collect()
 
 
 def store(paper_id: str, kind: str, parts: list[tuple[int, str]]):
@@ -94,6 +97,38 @@ def store(paper_id: str, kind: str, parts: list[tuple[int, str]]):
                 (:paper,:kind,:idx,:page,:body,CAST(:embedding AS extensions.vector))
                 ON CONFLICT(paper_id,kind,idx) DO UPDATE SET embedding=excluded.embedding,
                 page=excluded.page,body=excluded.body'''), rows)
+
+
+def store_stream(paper_id: str, kind: str, parts) -> None:
+    """Streaming twin of store(): encodes and inserts in small batches so a whole
+    paper's chunks are never materialized at once (Render free memory is tight)."""
+    schema = identity.get().schema
+    with postgres().begin() as conn:
+        conn.execute(text(f'DELETE FROM {schema}.chunks WHERE paper_id=:paper AND kind=:kind'),
+                     {'paper': paper_id, 'kind': kind})
+    batch: list[tuple[int, str]] = []
+    idx = 0
+
+    def flush() -> None:
+        nonlocal idx
+        if not batch:
+            return
+        vectors = encode([body for _, body in batch])
+        rows = [dict(paper=paper_id, kind=kind, idx=idx + i, page=page, body=body,
+                     embedding=json.dumps(vectors[i])) for i, (page, body) in enumerate(batch)]
+        with postgres().begin() as conn:
+            conn.execute(text(f'''INSERT INTO {schema}.chunks VALUES
+                (:paper,:kind,:idx,:page,:body,CAST(:embedding AS extensions.vector))
+                ON CONFLICT(paper_id,kind,idx) DO UPDATE SET embedding=excluded.embedding,
+                page=excluded.page,body=excluded.body'''), rows)
+        idx += len(batch)
+        batch.clear()
+
+    for part in parts:
+        batch.append(part)
+        if len(batch) == 16:
+            flush()
+    flush()
 
 
 def remove(paper_id: str):

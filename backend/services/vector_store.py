@@ -37,6 +37,15 @@ def index(paper_id: str, parts: list[tuple[int, str]]) -> None:
         )
 
 
+def index_pages(paper_id: str, pages) -> None:
+    """Index from page texts without materializing every chunk (hosted path)."""
+    from backend.services import pdf_processor
+    parts = (part for number, page in pages for part in pdf_processor.chunk_page(number, page))
+    if settings.pilot:
+        return pg_vectors.store_stream(paper_id, 'text', parts)
+    index(paper_id, list(parts))
+
+
 def delete(paper_id: str) -> None:
     if settings.pilot:
         return pg_vectors.remove(paper_id)

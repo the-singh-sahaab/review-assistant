@@ -52,7 +52,11 @@ def upload(file: UploadFile, db: DB):
                 storage('POST', paper.id, data)
                 stored = True
             path.write_bytes(data)
-            vector_store.index(paper.id, pdf_processor.chunks(pages))
+            if settings.pilot:
+                del data  # release upload bytes before encoding (peak memory)
+                vector_store.index_pages(paper.id, enumerate(pages, start=1))
+            else:
+                vector_store.index(paper.id, pdf_processor.chunks(pages))
             db.add(paper)
             db.commit()
         except Exception as exc:
