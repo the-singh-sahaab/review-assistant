@@ -24,6 +24,7 @@ def _warm_embeddings() -> None:
     try:
         from backend.services import pg_vectors
         pg_vectors.encode(['LitFlow embedding warmup'])
+        pg_vectors.release_encoder()
     except Exception:
         logging.getLogger(__name__).warning('Embedding warmup failed; first use will retry.', exc_info=True)
 

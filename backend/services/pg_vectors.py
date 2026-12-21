@@ -10,6 +10,7 @@ from backend.db.database import postgres
 from backend.pilot import identity
 
 _encode_lock = Lock()
+_session: tuple | None = None
 
 # Same weights and maths as Chroma's MiniLM function (mean-pooled, L2-normalized),
 # but without importing ChromaDB: on Render's 512 MB free instance, importing it
@@ -39,47 +40,58 @@ def _ensure_model_files() -> None:
     partial.unlink(missing_ok=True)
 
 
-def encode(texts: list[str]) -> list[list[float]]:
-    # The worker handles uploads and figure indexing on its thread pool; keep the
-    # tokenizer/ONNX invocation one at a time. The session is created per call and
-    # released afterwards: a permanently loaded session plus a request exceeds
-    # Render's 512 MB free-instance limit and the worker gets killed mid-upload.
-    import gc
-    import numpy as np
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-    with _encode_lock:
+def _get_encoder():
+    global _session
+    if _session is None:
         _ensure_model_files()
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
         tokenizer = Tokenizer.from_file(str(_MODEL_DIR / 'tokenizer.json'))
         tokenizer.enable_truncation(max_length=512)
         options = ort.SessionOptions()
         options.enable_mem_pattern = False
         session = ort.InferenceSession(str(_MODEL_DIR / 'model.onnx'), sess_options=options,
                                        providers=['CPUExecutionProvider'])
-        try:
-            encoded = tokenizer.encode_batch(list(texts))
-            width = max(len(item.ids) for item in encoded)
-            input_ids = np.zeros((len(encoded), width), dtype=np.int64)
-            attention = np.zeros((len(encoded), width), dtype=np.int64)
-            token_types = np.zeros((len(encoded), width), dtype=np.int64)
-            for row, item in enumerate(encoded):
-                input_ids[row, :len(item.ids)] = item.ids
-                attention[row, :len(item.attention_mask)] = item.attention_mask
-            feed = {}
-            if 'input_ids' in (names := {spec.name for spec in session.get_inputs()}):
-                feed['input_ids'] = input_ids
-            if 'attention_mask' in names:
-                feed['attention_mask'] = attention
-            if 'token_type_ids' in names:
-                feed['token_type_ids'] = token_types
-            output = session.run(None, feed)[0]
-            mask = attention[:, :, None].astype(np.float32)
-            pooled = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1e-9)
-            norms = np.linalg.norm(pooled, axis=1, keepdims=True)
-            return (pooled / np.maximum(norms, 1e-12)).tolist()
-        finally:
-            del session, tokenizer
-            gc.collect()
+        _session = (tokenizer, session)
+    return _session
+
+
+def release_encoder() -> None:
+    """Free the ONNX session after a job so idle memory drops back down."""
+    global _session
+    import gc
+    with _encode_lock:
+        _session = None
+    gc.collect()
+
+
+def encode(texts: list[str]) -> list[list[float]]:
+    # Serialized by _encode_lock. The session stays cached across the batches of
+    # one job (store/store_stream release it when done); keeping it loaded
+    # permanently plus a request exceeds Render's 512 MB free-instance limit.
+    import numpy as np
+    with _encode_lock:
+        tokenizer, session = _get_encoder()
+        encoded = tokenizer.encode_batch(list(texts))
+        width = max(len(item.ids) for item in encoded)
+        input_ids = np.zeros((len(encoded), width), dtype=np.int64)
+        attention = np.zeros((len(encoded), width), dtype=np.int64)
+        token_types = np.zeros((len(encoded), width), dtype=np.int64)
+        for row, item in enumerate(encoded):
+            input_ids[row, :len(item.ids)] = item.ids
+            attention[row, :len(item.attention_mask)] = item.attention_mask
+        feed = {}
+        if 'input_ids' in (names := {spec.name for spec in session.get_inputs()}):
+            feed['input_ids'] = input_ids
+        if 'attention_mask' in names:
+            feed['attention_mask'] = attention
+        if 'token_type_ids' in names:
+            feed['token_type_ids'] = token_types
+        output = session.run(None, feed)[0]
+        mask = attention[:, :, None].astype(np.float32)
+        pooled = (output * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1e-9)
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        return (pooled / np.maximum(norms, 1e-12)).tolist()
 
 
 def store(paper_id: str, kind: str, parts: list[tuple[int, str]]):
@@ -97,6 +109,7 @@ def store(paper_id: str, kind: str, parts: list[tuple[int, str]]):
                 (:paper,:kind,:idx,:page,:body,CAST(:embedding AS extensions.vector))
                 ON CONFLICT(paper_id,kind,idx) DO UPDATE SET embedding=excluded.embedding,
                 page=excluded.page,body=excluded.body'''), rows)
+    release_encoder()
 
 
 def store_stream(paper_id: str, kind: str, parts) -> None:
@@ -124,11 +137,14 @@ def store_stream(paper_id: str, kind: str, parts) -> None:
         idx += len(batch)
         batch.clear()
 
-    for part in parts:
-        batch.append(part)
-        if len(batch) == 16:
-            flush()
-    flush()
+    try:
+        for part in parts:
+            batch.append(part)
+            if len(batch) == 16:
+                flush()
+        flush()
+    finally:
+        release_encoder()
 
 
 def remove(paper_id: str):

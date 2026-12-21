@@ -5,10 +5,10 @@ from threading import Lock
 import pymupdf
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
-from sqlmodel import select
+from sqlmodel import Session, select
 
-from backend.db.database import DB, chronological, require_paper
-from backend.db.models import FigureIndex, Paper
+from backend.db.database import DB, chronological, require_paper, workspace
+from backend.db.models import FigureIndex, Paper, now
 from backend.schemas import Metadata
 from backend.config import settings
 from backend.pilot import storage
@@ -34,6 +34,12 @@ def _index_paper(paper_id: str) -> None:
     # here only leaves it unindexed (logged) instead of breaking the upload.
     try:
         vector_store.index_pages(paper_id, pdf_processor.iter_page_texts(paper_id))
+        with Session(workspace()) as db:
+            paper = db.get(Paper, paper_id)
+            if paper is not None:
+                paper.indexed_at = now()
+                db.add(paper)
+                db.commit()
     except Exception:
         logging.exception('Indexing failed for paper %s', paper_id)
 
@@ -68,6 +74,7 @@ def upload(file: UploadFile, db: DB, background: BackgroundTasks):
             else:
                 path.write_bytes(data)
                 vector_store.index(paper.id, pdf_processor.chunks(pages))
+                paper.indexed_at = now()
                 db.add(paper)
                 db.commit()
         except Exception as exc:
@@ -77,6 +84,15 @@ def upload(file: UploadFile, db: DB, background: BackgroundTasks):
             if stored:
                 storage('DELETE', paper.id)
             raise HTTPException(500, 'Could not index this paper. Check storage and embeddings.') from exc
+    return paper
+
+
+@router.post('/{paper_id}/reindex')
+def reindex(paper_id: str, db: DB, background: BackgroundTasks):
+    paper = require_paper(db, paper_id)
+    paper.indexed_at = None
+    db.commit()
+    background.add_task(_index_paper, paper.id)
     return paper
 
 

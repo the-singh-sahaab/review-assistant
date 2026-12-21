@@ -117,6 +117,14 @@ export function Details({
       report(e)
     }
   }
+  async function reindex() {
+    try {
+      await api.reindex(paper.id)
+      saved(false)
+    } catch (e) {
+      report(e)
+    }
+  }
   return (
     <form
       className="p-6 space-y-4"
@@ -155,6 +163,14 @@ export function Details({
       <a className="link" href={api.pdf(paper.id)} target="_blank" rel="noreferrer">
         <ExternalLink /> Open PDF · {paper.pages} pages
       </a>
+      <p className="text-sm text-muted">
+        Search index: {paper.indexed_at ? 'Ready' : 'Not ready yet (indexing, or it failed)'}
+      </p>
+      {!paper.indexed_at && (
+        <button className="secondary" type="button" onClick={() => void reindex()}>
+          Re-index paper
+        </button>
+      )}
       <div className="flex justify-between pt-3">
         <button className="link text-rose-300" type="button" onClick={() => submit(true)}>
           <Trash2 /> Delete

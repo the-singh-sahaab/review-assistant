@@ -31,6 +31,7 @@ class Paper(SQLModel, table=True):
     pages: int
     digest: str = Field(unique=True)
     created: datetime = Field(default_factory=now)
+    indexed_at: datetime | None = None
 
     @property
     def citation(self) -> str:

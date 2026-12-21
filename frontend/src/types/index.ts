@@ -8,6 +8,7 @@ export interface Paper extends Metadata {
   id: string
   pages: number
   created: string
+  indexed_at: string | null
 }
 export interface Note {
   content: string

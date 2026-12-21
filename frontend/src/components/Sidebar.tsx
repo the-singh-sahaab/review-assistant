@@ -118,6 +118,7 @@ export default function Sidebar(props: Props) {
                   <small className="block truncate mt-1 text-muted">
                     {p.year || 'Undated'} · {p.author || `${p.pages} pages`}
                   </small>
+                  {!p.indexed_at && <small className="block mt-0.5 text-amber-300">Indexing…</small>}
                 </span>
               </button>
               <button className="icon" title="Paper details" onClick={() => props.edit(p)}>

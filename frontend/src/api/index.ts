@@ -66,6 +66,7 @@ export const api = {
     return json<Paper>('/papers', 'POST', data)
   },
   update: (id: string, data: Metadata) => json<Paper>(`/papers/${id}`, 'PUT', data),
+  reindex: (id: string) => json<Paper>(`/papers/${id}/reindex`, 'POST'),
   remove: (id: string) => request(`/papers/${id}`, 'DELETE'),
   pdf: (id: string, page = 1) => `${API_BASE}/api/papers/${id}/pdf#page=${page}`,
   figure: (id: string, index: number) => `${API_BASE}/api/papers/${id}/figures/${index}`,

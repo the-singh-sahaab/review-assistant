@@ -33,6 +33,8 @@ def initialize() -> None:
             connection.exec_driver_sql('ALTER TABLE paper ADD COLUMN filename VARCHAR')
         if 'visual' not in {col['name'] for col in inspect(connection).get_columns('chatexchange')}:
             connection.exec_driver_sql('ALTER TABLE chatexchange ADD COLUMN visual JSON')
+        if 'indexed_at' not in {col['name'] for col in inspect(connection).get_columns('paper')}:
+            connection.exec_driver_sql('ALTER TABLE paper ADD COLUMN indexed_at DATETIME')
 
 
 @event.listens_for(Session, 'after_begin')
@@ -72,6 +74,7 @@ def provision():
                 paper_id text, kind text, idx integer, page integer, body text,
                 embedding extensions.vector(384), PRIMARY KEY(paper_id,kind,idx))'''))
             conn.execute(text('CREATE TABLE IF NOT EXISTS usage (day date PRIMARY KEY, requests int)'))
+            conn.execute(text('ALTER TABLE paper ADD COLUMN IF NOT EXISTS indexed_at TIMESTAMP'))
         _ready.add(schema)
 
 
