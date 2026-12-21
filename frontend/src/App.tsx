@@ -93,6 +93,17 @@ export default function App({profile}: {profile?:Profile}) {
       mobile.removeEventListener('change', fitSidebar)
     }
   }, [])
+  useEffect(() => {
+    // The browser-model relay is a live WebSocket held in server memory; free
+    // servers sleep/restart and drop it. Re-open it whenever this tab mounts
+    // with the browser model selected (no-op while already connected).
+    if (profile && health?.model === browserName) {
+      connectBrowser(setProgress).catch(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5000))
+        await connectBrowser(setProgress).catch(() => undefined)
+      })
+    }
+  }, [health?.model])
   function hideMobile() {
     if (window.innerWidth <= 900) setSidebar(false)
   }
