@@ -1,8 +1,9 @@
+import logging
 from hashlib import sha256
 from threading import Lock
 
 import pymupdf
-from fastapi import APIRouter, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlmodel import select
 
@@ -28,8 +29,17 @@ def timeline(db: DB):
     return chronological(db)
 
 
+def _index_paper(paper_id: str) -> None:
+    # Runs after the upload response: the paper is already stored, so a failure
+    # here only leaves it unindexed (logged) instead of breaking the upload.
+    try:
+        vector_store.index_pages(paper_id, pdf_processor.iter_page_texts(paper_id))
+    except Exception:
+        logging.exception('Indexing failed for paper %s', paper_id)
+
+
 @router.post('', status_code=201)
-def upload(file: UploadFile, db: DB):
+def upload(file: UploadFile, db: DB, background: BackgroundTasks):
     data = file.file.read(MAX_BYTES + 1)
     filename = (file.filename or '').replace('\\', '/').split('/')[-1].strip() or None
     if len(data) > MAX_BYTES:
@@ -51,14 +61,15 @@ def upload(file: UploadFile, db: DB):
             if settings.pilot:
                 storage('POST', paper.id, data)
                 stored = True
-            path.write_bytes(data)
-            if settings.pilot:
+                db.add(paper)
+                db.commit()
                 del data  # release upload bytes before encoding (peak memory)
-                vector_store.index_pages(paper.id, enumerate(pages, start=1))
+                background.add_task(_index_paper, paper.id)
             else:
+                path.write_bytes(data)
                 vector_store.index(paper.id, pdf_processor.chunks(pages))
-            db.add(paper)
-            db.commit()
+                db.add(paper)
+                db.commit()
         except Exception as exc:
             db.rollback()
             path.unlink(missing_ok=True)

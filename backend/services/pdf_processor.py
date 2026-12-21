@@ -86,6 +86,13 @@ def chunks(pages: list[str]) -> list[tuple[int, str]]:
     return [part for number, page in enumerate(pages, start=1) for part in chunk_page(number, page)]
 
 
+def iter_page_texts(paper_id: str):
+    """Yield (page_number, text) one page at a time for background indexing."""
+    with pdf_lock, pymupdf.open(path_for(paper_id)) as doc:
+        for number, page in enumerate(doc, start=1):
+            yield (number, page.get_text(sort=True).strip())
+
+
 def evidence(paper_id: str, fields: list[str]) -> str:
     """Sample the original text directly, reserving space for methods and results."""
     with pdf_lock, pymupdf.open(path_for(paper_id)) as doc:
