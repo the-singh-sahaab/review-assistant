@@ -1,6 +1,6 @@
 import { Download, LoaderCircle, Sparkles } from 'lucide-react'
-import { useState } from 'react'
-import { api } from '../api'
+import { useState, useEffect, useRef } from 'react'
+import { accessToken, api } from '../api'
 import type { Report } from '../types'
 import { Prose } from './ChatPanel'
 
@@ -16,11 +16,45 @@ export default function DraftStudio({
   report: Report
 }) {
   const [focus, setFocus] = useState('')
-  const [draft, setDraft] = useState(() => localStorage.getItem('litflow-draft') || '')
+  const [draft, setDraft] = useState(() => accessToken ? '' : localStorage.getItem('litflow-draft') || '')
+  const [loading,setLoading] = useState(!!accessToken)
+  const saves = useRef(Promise.resolve())
+  const timer = useRef<number>()
+  const queued = useRef<string>()
+  const persist = (content: string) => {
+    saves.current = saves.current.then(async () => {await api.saveDraft(content)}).catch(report)
+  }
+  useEffect(() => {
+    if (!accessToken) return
+    let active = true
+    api.savedDraft()
+      .then(({content}) => {if (active) setDraft(content)})
+      .catch(report)
+      .finally(() => {if (active) setLoading(false)})
+    return () => {
+      active = false
+      window.clearTimeout(timer.current)
+      if (queued.current !== undefined) persist(queued.current)
+    }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState(false)
-  function save(content: string) {
+  function save(content: string, immediate = false) {
     setDraft(content)
+    if (accessToken) {
+      queued.current = content
+      window.clearTimeout(timer.current)
+      if (immediate) {
+        queued.current = undefined
+        persist(content)
+      } else {
+        timer.current = window.setTimeout(() => {
+          queued.current = undefined
+          persist(content)
+        }, 500)
+      }
+      return
+    }
     try {
       localStorage.setItem('litflow-draft', content)
     } catch {
@@ -31,7 +65,7 @@ export default function DraftStudio({
     if (draft && !confirm('Replace your current draft?')) return
     setBusy(true)
     try {
-      save((await api.draft(focus)).draft)
+      save((await api.draft(focus)).draft, true)
       setPreview(true)
     } catch (error) {
       report(error)
@@ -69,7 +103,7 @@ export default function DraftStudio({
           onChange={(e) => setFocus(e.target.value)}
           maxLength={800}
         />
-        <button className="primary" disabled={!papers || busy} onClick={generate}>
+      <button className="primary" disabled={!papers || busy || loading} onClick={generate}>
           {busy ? (
             <>
               <LoaderCircle className="animate-spin" /> Synthesizing…
@@ -99,10 +133,12 @@ export default function DraftStudio({
       ) : (
         <textarea
           className="editor"
-          placeholder="Write your review here or generate a starting draft. Edits are saved in this browser."
+          placeholder={accessToken
+            ? 'Write your review here or generate a starting draft. Edits are saved to your workspace.'
+            : 'Write your review here or generate a starting draft. Edits are saved in this browser.'}
           aria-label="Review draft"
           value={draft}
-          disabled={busy}
+          disabled={busy || loading}
           onChange={(e) => save(e.target.value)}
         />
       )}

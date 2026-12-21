@@ -6,12 +6,18 @@ import pymupdf
 
 from backend.config import settings
 from backend.schemas import Metadata
+from backend.pilot import identity, storage
 
 # PyMuPDF cannot safely access documents from multiple threads at once.
 pdf_lock = Lock()
 
 
-def path_for(paper_id: str) -> Path:
+def path_for(paper_id: str, *, fetch: bool = True) -> Path:
+    if settings.pilot:
+        path = identity.get().folder / f'{paper_id}.pdf'
+        if fetch and not path.exists():
+            path.write_bytes(storage('GET', paper_id))
+        return path
     return settings.data_dir / 'papers' / f'{paper_id}.pdf'
 
 
@@ -66,16 +72,25 @@ def parse_pdf(data: bytes, filename: str) -> tuple[Metadata, list[str]]:
         return Metadata(title=title[:500], author=author[:250], year=int(year[0]) if year else None), pages
 
 
+def chunk_page(number: int, page: str):
+    """Yield one page's overlapping windows; overlaps stay on the same page so a
+    citation always points to one page."""
+    words = page.split()
+    for start in range(0, len(words), 120):
+        yield (number, ' '.join(words[start:start + 145]))
+        if start + 145 >= len(words):
+            break
+
+
 def chunks(pages: list[str]) -> list[tuple[int, str]]:
-    """Keep overlaps on the same page so a citation always points to one page."""
-    parts = []
-    for number, page in enumerate(pages, start=1):
-        words = page.split()
-        for start in range(0, len(words), 120):
-            parts.append((number, ' '.join(words[start:start + 145])))
-            if start + 145 >= len(words):
-                break
-    return parts
+    return [part for number, page in enumerate(pages, start=1) for part in chunk_page(number, page)]
+
+
+def iter_page_texts(paper_id: str):
+    """Yield (page_number, text) one page at a time for background indexing."""
+    with pdf_lock, pymupdf.open(path_for(paper_id)) as doc:
+        for number, page in enumerate(doc, start=1):
+            yield (number, page.get_text(sort=True).strip())
 
 
 def evidence(paper_id: str, fields: list[str]) -> str:

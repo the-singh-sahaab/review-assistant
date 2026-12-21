@@ -13,6 +13,7 @@ data/
 *.gguf
 *.safetensors
 *.onnx
+backend/services/_embeddings/
 *.bin
 *.ipynb
 node_modules/
@@ -22,3 +23,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+.vercel/
+*.pem
+*.key

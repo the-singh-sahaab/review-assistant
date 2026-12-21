@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react'
 import { api } from './api'
+import { browserName, connectBrowser } from './api/browserModel'
+import type { Profile } from './components/Account'
 import Sidebar from './components/Sidebar'
 import ChatPanel from './components/ChatPanel'
 import Backdrop from './components/Backdrop'
@@ -28,7 +30,7 @@ const views = {
 }
 type Modal = 'pins' | 'settings' | { mode: 'paper' | 'details'; paper: Paper }
 
-export default function App() {
+export default function App({profile}: {profile?:Profile}) {
   const [view, setView] = useState<View>('Chat')
   const [sidebar, setSidebar] = useState(window.innerWidth > 900)
   const [modal, setModal] = useState<Modal>()
@@ -37,6 +39,7 @@ export default function App() {
   const [pins, setPins] = useState<Pin[]>([])
   const [health, setHealth] = useState<Health>()
   const [switching, setSwitching] = useState(false)
+  const [progress,setProgress] = useState('')
   const healthRequest = useRef(0)
   const [grid, setGrid] = useState<Grid>({ columns: [], values: {} })
   const [error, setError] = useState('')
@@ -46,7 +49,7 @@ export default function App() {
   const report = (e: unknown) =>
     setError(
       e instanceof TypeError
-        ? 'Cannot reach LitFlow. Check the local backend.'
+        ? 'Cannot reach the server right now (' + e.message + '). The free server may be restarting or waking up — wait a moment and reload.'
         : e instanceof Error
           ? e.message
           : String(e),
@@ -60,6 +63,7 @@ export default function App() {
   async function selectModel(name: string) {
     setSwitching(true)
     try {
+      if (profile && name === browserName) await connectBrowser(setProgress)
       const status = await api.selectModel(name)
       healthRequest.current++
       setHealth(status)
@@ -67,6 +71,7 @@ export default function App() {
       report(e)
       void check()
     } finally {
+      setProgress('')
       setSwitching(false)
     }
   }
@@ -88,6 +93,17 @@ export default function App() {
       mobile.removeEventListener('change', fitSidebar)
     }
   }, [])
+  useEffect(() => {
+    // The browser-model relay is a live WebSocket held in server memory; free
+    // servers sleep/restart and drop it. Re-open it whenever this tab mounts
+    // with the browser model selected (no-op while already connected).
+    if (profile && health?.model === browserName) {
+      connectBrowser(setProgress).catch(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5000))
+        await connectBrowser(setProgress).catch(() => undefined)
+      })
+    }
+  }, [health?.model])
   function hideMobile() {
     if (window.innerWidth <= 900) setSidebar(false)
   }
@@ -109,7 +125,16 @@ export default function App() {
       setUploading(`Indexing ${i + 1} of ${all.length}`)
       try {
         if (file.size > 50 * 1024 * 1024) throw new Error('Exceeds 50 MB.')
-        const paper = await api.upload(file)
+        let paper
+        try {
+          paper = await api.upload(file)
+        } catch (e) {
+          // A dropped connection often means the server finished anyway (or was
+          // waking/restarting); one retry covers both cases safely.
+          if (!(e instanceof TypeError)) throw e
+          await new Promise(resolve => setTimeout(resolve, 3000))
+          paper = await api.upload(file)
+        }
         setPapers((previous) => [paper, ...previous])
       } catch (e) {
         errors.push(`${file.name}: ${(e as Error).message}`)
@@ -134,9 +159,9 @@ export default function App() {
         .catch(report)
     },
   }
-  const alert = error && (
+  const alert = (error || progress) && (
     <div role="alert" className="error">
-      <span>{error}</span>
+      <span>{error || progress}</span>
       <button className="icon" title="Dismiss" onClick={() => setError('')}>
         <X />
       </button>
@@ -261,7 +286,7 @@ export default function App() {
           {modal === 'pins' ? (
             <Pins pins={pins} papers={papers} refresh={refreshPins} report={report} />
           ) : modal === 'settings' ? (
-            <Settings {...modelControls} refresh={check} />
+            <Settings {...modelControls} refresh={check} profile={profile} />
           ) : modal.mode === 'details' ? (
             <Details
               paper={modal.paper}

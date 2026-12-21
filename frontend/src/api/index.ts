@@ -1,13 +1,36 @@
 import type { ChatEvent, Grid, Health, Message, Metadata, Mode, Note, Paper, Pin } from '../types'
 
+// Empty for same-origin hosting; set at build time when the API lives on another domain.
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
+export const tab = crypto.randomUUID()
+export let accessToken = ''
+export function authorize(token: string) {
+  accessToken = token
+}
+
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
-  const response = await fetch('/api' + path, {
+  const doFetch = () => fetch(API_BASE + '/api' + path, {
     method,
     signal,
-    headers: body && !form ? { 'Content-Type': 'application/json' } : undefined,
+    headers: {
+      ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}`, 'X-Tab': tab } : {}),
+    },
     body: form ? body : JSON.stringify(body),
   })
+  let response
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await doFetch()
+      break
+    } catch (e) {
+      // Reads are safe to retry: free servers drop connections while waking/restarting.
+      if (method !== 'GET' || signal?.aborted || attempt === 3) throw e
+      await new Promise(resolve => setTimeout(resolve, attempt * 3000))
+    }
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     throw new Error(
@@ -25,6 +48,10 @@ async function json<T>(path: string, method?: string, body?: unknown): Promise<T
 }
 
 export const api = {
+  session: () => json<{user:string}>('/session','POST'),
+  logout: () => request('/session','DELETE'),
+  savedDraft: () => json<{content:string}>('/draft'),
+  saveDraft: (content:string) => request('/draft','PUT',{content}),
   health: () => json<Health>('/health'),
   selectModel: (model: string) => json<Health>('/model', 'PUT', { model }),
   async install(model: string, signal: AbortSignal, progress: (value: number) => void) {
@@ -39,9 +66,10 @@ export const api = {
     return json<Paper>('/papers', 'POST', data)
   },
   update: (id: string, data: Metadata) => json<Paper>(`/papers/${id}`, 'PUT', data),
+  reindex: (id: string) => json<Paper>(`/papers/${id}/reindex`, 'POST'),
   remove: (id: string) => request(`/papers/${id}`, 'DELETE'),
-  pdf: (id: string, page = 1) => `/api/papers/${id}/pdf#page=${page}`,
-  figure: (id: string, index: number) => `/api/papers/${id}/figures/${index}`,
+  pdf: (id: string, page = 1) => `${API_BASE}/api/papers/${id}/pdf#page=${page}`,
+  figure: (id: string, index: number) => `${API_BASE}/api/papers/${id}/figures/${index}`,
   history: (id: string) => json<Message[]>(`/chat/${id}/history`),
   clearHistory: (id: string) => request(`/chat/${id}/history`, 'DELETE'),
   pins: () => json<Pin[]>('/pins'),

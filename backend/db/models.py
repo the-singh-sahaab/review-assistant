@@ -17,6 +17,11 @@ class ModelPreference(SQLModel, table=True):
     name: str
 
 
+class ReviewDraft(SQLModel, table=True):
+    id: int = Field(default=1, primary_key=True)
+    content: str
+
+
 class Paper(SQLModel, table=True):
     id: str = Field(default_factory=identifier, primary_key=True)
     title: str
@@ -26,6 +31,7 @@ class Paper(SQLModel, table=True):
     pages: int
     digest: str = Field(unique=True)
     created: datetime = Field(default_factory=now)
+    indexed_at: datetime | None = None
 
     @property
     def citation(self) -> str:

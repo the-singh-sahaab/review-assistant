@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ExternalLink, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { api } from '../api'
 import { connection } from './Sidebar'
+import type { Profile } from './Account'
+import { browserName } from '../api/browserModel'
 import { ModelDownloads, ModelPicker, type ModelControls } from './ModelPicker'
 import type { Metadata, Paper, Pin, Report } from '../types'
 
@@ -45,10 +47,16 @@ export function Dialog({
   )
 }
 
-export function Settings({ refresh, ...controls }: ModelControls & { refresh(): void }) {
+export function Settings({ refresh, profile, ...controls }: ModelControls & { refresh(): void; profile?:Profile }) {
   const { health } = controls
   return (
     <div className="p-6 space-y-4">
+      {profile && <section className="surface p-4 space-y-2">
+        <strong>{profile.name}</strong><p>{profile.email}</p>
+        <div className="flex gap-4"><button className="link" onClick={profile.edit}>Edit name</button>
+        <button className="link" onClick={profile.logout}>Sign out</button></div>
+        {health?.model === browserName && <button className="link" onClick={()=>controls.selectModel(browserName)}>Reconnect browser model</button>}
+      </section>}
       <div className="flex items-center gap-2">
         <i className={'status ' + health?.state} />
         {connection(health)}
@@ -71,7 +79,7 @@ export function Settings({ refresh, ...controls }: ModelControls & { refresh(): 
           <p className="text-muted">
             Your choice is saved for new chat replies, table extraction and drafts.
           </p>
-          <ModelDownloads health={health} refresh={refresh} />
+          {!profile && <ModelDownloads health={health} refresh={refresh} />}
         </>
       ) : (
         <p>Start Ollama or llama.cpp and check the local server URL in .env.</p>
@@ -105,6 +113,14 @@ export function Details({
         await api.remove(paper.id)
       } else await api.update(paper.id, meta)
       saved(remove)
+    } catch (e) {
+      report(e)
+    }
+  }
+  async function reindex() {
+    try {
+      await api.reindex(paper.id)
+      saved(false)
     } catch (e) {
       report(e)
     }
@@ -147,6 +163,14 @@ export function Details({
       <a className="link" href={api.pdf(paper.id)} target="_blank" rel="noreferrer">
         <ExternalLink /> Open PDF · {paper.pages} pages
       </a>
+      <p className="text-sm text-muted">
+        Search index: {paper.indexed_at ? 'Ready' : 'Not ready yet (indexing, or it failed)'}
+      </p>
+      {!paper.indexed_at && (
+        <button className="secondary" type="button" onClick={() => void reindex()}>
+          Re-index paper
+        </button>
+      )}
       <div className="flex justify-between pt-3">
         <button className="link text-rose-300" type="button" onClick={() => submit(true)}>
           <Trash2 /> Delete

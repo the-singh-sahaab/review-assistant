@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",
+    "@mlc-ai/web-llm": "0.2.80",
+    "@supabase/supabase-js": "2.90.1",
     "@viz-js/viz": "3.32.0",
     "lucide-react": "0.468.0",
     "react": "18.3.1",

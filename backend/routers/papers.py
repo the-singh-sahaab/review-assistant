@@ -1,14 +1,17 @@
+import logging
 from hashlib import sha256
 from threading import Lock
 
 import pymupdf
-from fastapi import APIRouter, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
-from sqlmodel import select
+from sqlmodel import Session, select
 
-from backend.db.database import DB, chronological, require_paper
-from backend.db.models import FigureIndex, Paper
+from backend.db.database import DB, chronological, require_paper, workspace
+from backend.db.models import FigureIndex, Paper, now
 from backend.schemas import Metadata
+from backend.config import settings
+from backend.pilot import storage
 from backend.services import figure_extractor, pdf_processor, vector_store
 
 router = APIRouter(prefix='/papers')
@@ -26,8 +29,23 @@ def timeline(db: DB):
     return chronological(db)
 
 
+def _index_paper(paper_id: str) -> None:
+    # Runs after the upload response: the paper is already stored, so a failure
+    # here only leaves it unindexed (logged) instead of breaking the upload.
+    try:
+        vector_store.index_pages(paper_id, pdf_processor.iter_page_texts(paper_id))
+        with Session(workspace()) as db:
+            paper = db.get(Paper, paper_id)
+            if paper is not None:
+                paper.indexed_at = now()
+                db.add(paper)
+                db.commit()
+    except Exception:
+        logging.exception('Indexing failed for paper %s', paper_id)
+
+
 @router.post('', status_code=201)
-def upload(file: UploadFile, db: DB):
+def upload(file: UploadFile, db: DB, background: BackgroundTasks):
     data = file.file.read(MAX_BYTES + 1)
     filename = (file.filename or '').replace('\\', '/').split('/')[-1].strip() or None
     if len(data) > MAX_BYTES:
@@ -43,17 +61,38 @@ def upload(file: UploadFile, db: DB):
         if db.exec(select(Paper).where(Paper.digest == digest)).first():
             raise HTTPException(409, 'This PDF is already in your library.')
         paper = Paper(**metadata.model_dump(), filename=filename, pages=len(pages), digest=digest)
-        path = pdf_processor.path_for(paper.id)
+        path = pdf_processor.path_for(paper.id, fetch=False)
+        stored = False
         try:
-            path.write_bytes(data)
-            vector_store.index(paper.id, pdf_processor.chunks(pages))
-            db.add(paper)
-            db.commit()
+            if settings.pilot:
+                storage('POST', paper.id, data)
+                stored = True
+                db.add(paper)
+                db.commit()
+                del data  # release upload bytes before encoding (peak memory)
+                background.add_task(_index_paper, paper.id)
+            else:
+                path.write_bytes(data)
+                vector_store.index(paper.id, pdf_processor.chunks(pages))
+                paper.indexed_at = now()
+                db.add(paper)
+                db.commit()
         except Exception as exc:
             db.rollback()
             path.unlink(missing_ok=True)
             vector_store.delete(paper.id)
+            if stored:
+                storage('DELETE', paper.id)
             raise HTTPException(500, 'Could not index this paper. Check storage and embeddings.') from exc
+    return paper
+
+
+@router.post('/{paper_id}/reindex')
+def reindex(paper_id: str, db: DB, background: BackgroundTasks):
+    paper = require_paper(db, paper_id)
+    paper.indexed_at = None
+    db.commit()
+    background.add_task(_index_paper, paper.id)
     return paper
 
 
@@ -89,7 +128,9 @@ def figure(paper_id: str, index: int, db: DB, original: bool = False):
 def remove(paper_id: str, db: DB):
     with write_lock:
         paper = require_paper(db, paper_id)
+        if settings.pilot:
+            storage('DELETE', paper.id)
         vector_store.delete(paper.id)
         db.delete(paper)
         db.commit()
-        pdf_processor.path_for(paper.id).unlink(missing_ok=True)
+        pdf_processor.path_for(paper.id, fetch=False).unlink(missing_ok=True)

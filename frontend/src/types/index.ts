@@ -8,6 +8,7 @@ export interface Paper extends Metadata {
   id: string
   pages: number
   created: string
+  indexed_at: string | null
 }
 export interface Note {
   content: string
@@ -18,6 +19,7 @@ export interface Pin extends Note {
   created: string
 }
 export interface Health {
+  pilot?: boolean
   model: string
   models: string[]
   downloads: Record<string, string>

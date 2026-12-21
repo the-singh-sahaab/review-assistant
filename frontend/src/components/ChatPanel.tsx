@@ -421,7 +421,7 @@ export default function ChatPanel({ paper, papers, pins, upload, open, pin, mode
           </div>
         </div>
         <div className="privacy">
-          <LockKeyhole size={13} /> Your papers and chats stay on this device
+          <LockKeyhole size={13} /> {modelControls.health?.pilot ? 'Private pilot · Papers and chat history are stored online' : 'Your papers and chats stay on this device'}
         </div>
       </div>
     </section>

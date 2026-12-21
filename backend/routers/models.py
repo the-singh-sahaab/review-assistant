@@ -5,6 +5,7 @@ from fastapi.responses import StreamingResponse
 
 from backend.db.database import DB
 from backend.db.models import ModelPreference
+from backend.config import settings
 from backend.schemas import ModelSelection
 from backend.services import llm_client, vector_store
 
@@ -23,14 +24,14 @@ async def select_model(choice: ModelSelection, db: DB):
         raise HTTPException(503, 'Local model server offline. Check the connection and try again.')
     if status['state'] != 'connected':
         raise HTTPException(422, 'Select an installed local model. Refresh the list and try again.')
-    db.merge(ModelPreference(server=status['url'], name=status['model']))
+    db.merge(ModelPreference(server=llm_client.server, name=status['model']))
     db.commit()
     return {**status, 'embeddings': vector_store.ready()}
 
 
 @router.post('/model/install')
 async def install_model(choice: ModelSelection):
-    if not llm_client.ollama or choice.model not in llm_client.downloads:
+    if settings.pilot or not llm_client.ollama or choice.model not in llm_client.downloads:
         raise HTTPException(422, 'Choose a supported Ollama download.')
 
     async def events():

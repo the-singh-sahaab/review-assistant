@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,10 +10,11 @@ from sqlmodel import Session
 
 from backend.config import settings
 from backend.db.models import ModelPreference
+from backend.services import browser_model
+from backend.services.browser_model import ModelError
 
 
-class ModelError(Exception):
-    pass
+generation_lock = asyncio.Semaphore(1)
 
 
 client: AsyncOpenAI
@@ -24,14 +26,19 @@ async def connection():
     # Keep one connection pool per application lifespan, without environment-configured proxies.
     global client, transport
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as transport:
-        client = AsyncOpenAI(base_url=settings.local_llm_base_url, api_key='local', max_retries=0,
+        client = AsyncOpenAI(base_url=server, api_key='local', max_retries=0,
                              timeout=settings.local_llm_timeout, http_client=transport)
         yield
 
 
 server = settings.local_llm_base_url
-ollama = urlsplit(server).port == 11434
+if settings.container_ollama:
+    server = 'http://ollama:11434/v1'
+if settings.ollama_service_url:
+    server = settings.ollama_service_url
+ollama = bool(settings.ollama_service_url) or urlsplit(server).port == 11434
 downloads = {
+    'llama3.2:3b': 'Llama 3.2 · 3B',
     'deepseek-r1:1.5b': 'DeepSeek R1 · 1.5B',
     'qwen3:4b': 'Qwen 3 · 4B',
     'nemotron-3-nano:4b': 'NVIDIA Nemotron 3 Nano · 4B',
@@ -65,6 +72,10 @@ async def status(model: str) -> dict:
     except (APIError, httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
         names = []
         state = 'offline'
+    if settings.pilot:
+        names.append(browser_model.NAME)
+        return {'model':model, 'models':names, 'state':'connected' if model in names else 'missing',
+                'url':'Private pilot', 'downloads':{}, 'pilot':True}
     available = {key: title for key, title in downloads.items() if key not in names}
     return {'model': model, 'models': names, 'state': state, 'url': server,
             'downloads': available if ollama and state != 'offline' else {}}
@@ -99,7 +110,11 @@ async def handle_errors(model: str):
             names = await installed()
             if model not in names and f'{model}:latest' not in names:
                 raise ModelError(f'{model} is not installed locally. Select another model in settings.')
-        yield
+        if settings.pilot:
+            async with generation_lock:
+                yield
+        else:
+            yield
     except APITimeoutError as exc:
         raise ModelError('Model timed out. Increase LOCAL_LLM_TIMEOUT or try a smaller model.') from exc
     except (APIConnectionError, httpx.ConnectError) as exc:
@@ -118,6 +133,8 @@ async def complete(system: str, prompt: str, *, model: str, response_schema: dic
             'json_schema': {'name': 'comparison', 'strict': True, 'schema': response_schema},
         }
     messages = [{'role': 'system', 'content': system}, {'role': 'user', 'content': prompt}]
+    if settings.pilot and model == browser_model.NAME:
+        return ''.join([part async for part in browser_model.generate(messages, response_schema)])
     async with handle_errors(model):
         try:
             result = await client.chat.completions.create(
@@ -138,6 +155,10 @@ async def complete(system: str, prompt: str, *, model: str, response_schema: dic
 
 
 async def stream(messages: list[dict], *, model: str) -> AsyncIterator[str]:
+    if settings.pilot and model == browser_model.NAME:
+        async for part in browser_model.generate(messages):
+            yield part
+        return
     async with handle_errors(model):
         response = await client.chat.completions.create(model=model, messages=messages,
                                                         temperature=0.2, max_tokens=1200, stream=True)

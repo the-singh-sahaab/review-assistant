@@ -1,0 +1,47 @@
+services:
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      # Loopback only: the app talks to ollama over the Compose network. The
+      # published port is for pulling models or local administration, not public traffic.
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    healthcheck:
+      test: ["CMD", "/bin/ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      PILOT: "true"
+      CONTAINER_OLLAMA: "true"
+      PORT: ${PORT:-8080}
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN to the public https origin}
+      SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set SUPABASE_PUBLISHABLE_KEY}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the Supabase Postgres connection string}
+      PILOT_EMAILS: ${PILOT_EMAILS:?Set PILOT_EMAILS to a comma-separated invite allowlist}
+      DAILY_GENERATIONS: ${DAILY_GENERATIONS:-40}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-llama3.2:3b}
+      LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-300}
+      OLLAMA_SERVICE_URL: ${OLLAMA_SERVICE_URL:-}
+    ports:
+      - "${APP_PORT:-8080}:${PORT:-8080}"
+
+volumes:
+  ollama_models:
