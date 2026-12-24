@@ -1,6 +1,13 @@
 # LitFlow — AI Literature Review Workspace
 
-LitFlow helps you read a collection of research papers and turn them into a defensible literature review. Instead of switching between PDFs, a spreadsheet and a half-written document, you upload your papers, ask cited questions, compare methods in a structured table, pin observations you trust, and generate a review draft from that curated evidence.
+LitFlow is an **assistive tool for research discovery**. It does not replace the researcher — it eases down the slow, repetitive parts of a literature review (finding, re-reading, comparing, and organizing papers) so you can spend your time reading, judging, and writing. In practice, you upload a collection of PDFs once, and LitFlow becomes your working memory across all of them: instead of switching between PDFs, a spreadsheet, and a half-written document — and re-reading the same papers just to find one result or figure — everything you need to discover, compare, and synthesize your sources sits in one place, with every claim traceable back to its page.
+
+In daily use, that means:
+
+- **Discover** — chat across your whole corpus in the main chat, or open a per-paper chat to interrogate one PDF closely. Answers include page-level citations (`[Author, Year, p. X]`) so you can verify every claim in seconds.
+- **See** — ask for a figure or diagram and LitFlow retrieves the actual figure from inside the PDFs (across multiple papers when you ask globally), or sketches a new diagram from the text when no matching figure exists.
+- **Orient** — the Timeline lays your corpus out year by year, so you can see how the field evolved and where each paper fits before you start writing.
+- **Synthesize** — fill a comparison table of methods, datasets, and findings, pin the insights you trust, and generate a rough review draft from that curated evidence. You stay in control throughout: pins, table cells, and the draft are all editable, and the AI only suggests — it never silently writes from raw chat logs.
 
 The repository contains two runtime modes of the same application:
 
