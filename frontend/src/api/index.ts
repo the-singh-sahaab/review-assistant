@@ -1,4 +1,4 @@
-import type { ChatEvent, Grid, Health, Message, Metadata, Mode, Note, Paper, Pin } from '../types'
+import type { ChatEvent, Figure, Health, Message, Metadata, Mode, Note, Paper, Pin, Progress, Thread } from '../types'
 
 // Empty for same-origin hosting; set at build time when the API lives on another domain.
 export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
@@ -8,6 +8,8 @@ export let accessToken = ''
 export function authorize(token: string) {
   accessToken = token
 }
+
+export const OFFLINE = 'offline'
 
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
@@ -27,7 +29,11 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
       break
     } catch (e) {
       // Reads are safe to retry: free servers drop connections while waking/restarting.
-      if (method !== 'GET' || signal?.aborted || attempt === 3) throw e
+      if (method !== 'GET' || signal?.aborted || attempt === 3) {
+        // fetch reports every network failure as a bare TypeError.
+        throw e instanceof TypeError
+          ? new Error("Can't reach the backend. Please try again later.", { cause: OFFLINE }) : e
+      }
       await new Promise(resolve => setTimeout(resolve, attempt * 3000))
     }
   }
@@ -37,6 +43,7 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
       typeof data?.detail === 'string'
         ? data.detail
         : (data?.detail?.[0]?.msg ?? `Server error (${response.status})`),
+      { cause: response.status },
     )
   }
   return response
@@ -59,7 +66,7 @@ export const api = {
     await events<{ progress: number }>(response, (event) => progress(event.progress))
   },
   papers: () => json<Paper[]>('/papers'),
-  timeline: () => json<Paper[]>('/papers/timeline'),
+  progress: () => json<Progress>('/papers/progress'),
   upload(file: File) {
     const data = new FormData()
     data.append('file', file)
@@ -70,49 +77,29 @@ export const api = {
   remove: (id: string) => request(`/papers/${id}`, 'DELETE'),
   pdf: (id: string, page = 1) => `${API_BASE}/api/papers/${id}/pdf#page=${page}`,
   figure: (id: string, index: number) => `${API_BASE}/api/papers/${id}/figures/${index}`,
-  history: (id: string) => json<Message[]>(`/chat/${id}/history`),
-  clearHistory: (id: string) => request(`/chat/${id}/history`, 'DELETE'),
+  threads: () => json<Thread[]>('/chat/threads'),
+  history: (thread: Thread) => json<Message[]>(`/chat/${thread}/history`),
+  clearHistory: (thread: Thread) => request(`/chat/${thread}/history`, 'DELETE'),
   pins: () => json<Pin[]>('/pins'),
   savePin: (note: Note, id?: string) => json<Pin>(id ? `/pins/${id}` : '/pins', id ? 'PUT' : 'POST', note),
   unpin: (id: string) => request(`/pins/${id}`, 'DELETE'),
-  table: () => json<Grid>('/table'),
-  add: (names: string[]) =>
-    json<Grid>(
-      '/table/columns',
-      'POST',
-      names.map((name) => ({ name })),
-    ),
-  drop: (id: number) => json<Grid>(`/table/columns/${id}`, 'DELETE'),
-  edit: (id: string, column: number, value: string) =>
-    json<Grid>(`/table/cells/${id}/${column}`, 'PUT', { value }),
-  extract: (id: string) => json<Grid>(`/table/extract/${id}`, 'POST'),
-  draft: (focus: string) => json<{ draft: string }>('/draft', 'POST', { focus }),
+  async draft(focus: string, signal: AbortSignal, receive: (event: DraftEvent) => void) {
+    await events<DraftEvent>(await request('/draft', 'POST', { focus }, signal), receive)
+  },
+  async chat(thread: Thread, question: Ask, signal: AbortSignal, receive: (event: ChatEvent) => void) {
+    await events<ChatEvent>(await request(`/chat/${thread}`, 'POST', question, signal), receive)
+  },
 }
 
-export async function chat(
-  paper: Paper | undefined,
-  question: string,
-  history: Message[],
-  signal: AbortSignal,
-  receive: (event: ChatEvent) => void,
-  mode: Mode = 'auto',
-) {
-  const response = await request(
-    paper ? `/chat/${paper.id}` : '/chat',
-    'POST',
-    {
-      question,
-      mode,
-      history: paper
-        ? undefined
-        : history
-            .filter((m) => !m.error && m.content.trim())
-            .slice(-4)
-            .map(({ role, content }) => ({ role, content: content.slice(0, 4000) })),
-    },
-    signal,
-  )
-  return events(response, receive)
+export interface Ask {
+  question: string
+  mode?: Mode
+  figure?: Pick<Figure, 'paper_id' | 'index'>
+}
+export interface DraftEvent {
+  text?: string
+  progress?: number
+  total?: number
 }
 
 async function events<T>(response: Response, receive: (event: T) => void) {

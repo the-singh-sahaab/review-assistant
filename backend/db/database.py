@@ -20,6 +20,9 @@ engine = create_engine(f'sqlite:///{settings.data_dir / "litflow.db"}',
 @event.listens_for(engine, 'connect')
 def enable_cascades(connection, _record):
     connection.execute('PRAGMA foreign_keys=ON')
+    # Readers must not block while indexing workers write.
+    connection.execute('PRAGMA journal_mode=WAL')
+    connection.execute('PRAGMA busy_timeout=10000')
 
 
 def initialize() -> None:
@@ -27,14 +30,37 @@ def initialize() -> None:
         return
     (settings.data_dir / 'papers').mkdir(exist_ok=True, parents=True)
     SQLModel.metadata.create_all(engine)
-    # Existing libraries stored a UUID on disk and never recorded the upload name.
     with engine.begin() as connection:
-        if 'filename' not in {col['name'] for col in inspect(connection).get_columns('paper')}:
-            connection.exec_driver_sql('ALTER TABLE paper ADD COLUMN filename VARCHAR')
-        if 'visual' not in {col['name'] for col in inspect(connection).get_columns('chatexchange')}:
-            connection.exec_driver_sql('ALTER TABLE chatexchange ADD COLUMN visual JSON')
-        if 'indexed_at' not in {col['name'] for col in inspect(connection).get_columns('paper')}:
-            connection.exec_driver_sql('ALTER TABLE paper ADD COLUMN indexed_at DATETIME')
+        existing = {col['name'] for col in inspect(connection).get_columns('paper')}
+        for name, kind in PAPER_UPGRADES.items():
+            if name not in existing:
+                connection.exec_driver_sql(f'ALTER TABLE paper ADD COLUMN {name} {kind}')
+        connection.exec_driver_sql("""CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(
+            body, paper_id UNINDEXED, kind UNINDEXED, idx UNINDEXED, page UNINDEXED,
+            tokenize='porter unicode61')""")
+        adopt_paper_chats(connection)
+
+
+# Columns added since the first release, so existing libraries open without a migration tool.
+PAPER_UPGRADES = {
+    'filename': 'VARCHAR',
+    'indexed_at': 'TIMESTAMP',
+    'index_version': 'INTEGER NOT NULL DEFAULT 0',
+    'index_error': 'VARCHAR',
+    'abstract': "VARCHAR NOT NULL DEFAULT ''",
+}
+
+
+def adopt_paper_chats(connection) -> None:
+    """Move conversations from the old paper-only table into threads, then retire it."""
+    tables = inspect(connection)
+    if not tables.has_table('chatexchange'):
+        return
+    visual = 'visual' if 'visual' in {c['name'] for c in tables.get_columns('chatexchange')} else 'NULL'
+    connection.exec_driver_sql(f"""INSERT INTO exchange
+        (id, thread, paper_id, question, answer, sources, visual, error, created)
+        SELECT id, paper_id, paper_id, question, answer, sources, {visual}, error, created FROM chatexchange""")
+    connection.exec_driver_sql('DROP TABLE chatexchange')
 
 
 @event.listens_for(Session, 'after_begin')
@@ -74,8 +100,28 @@ def provision():
                 paper_id text, kind text, idx integer, page integer, body text,
                 embedding extensions.vector(384), PRIMARY KEY(paper_id,kind,idx))'''))
             conn.execute(text('CREATE TABLE IF NOT EXISTS usage (day date PRIMARY KEY, requests int)'))
-            conn.execute(text('ALTER TABLE paper ADD COLUMN IF NOT EXISTS indexed_at TIMESTAMP'))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS chunks_words ON chunks USING gin(to_tsvector('english', body))"))
+            for name, kind in PAPER_UPGRADES.items():
+                conn.exec_driver_sql(f'ALTER TABLE paper ADD COLUMN IF NOT EXISTS {name} {kind}')
+            adopt_paper_chats(conn)
+            settle_hosted_papers(conn)
         _ready.add(schema)
+
+
+def settle_hosted_papers(connection) -> None:
+    """Give every paper a final state the first time a workspace opens after a restart.
+
+    Small hosts cannot re-index a whole library, so papers from the first release keep their
+    passages and borrow page one as an abstract. Anything else still unfinished was
+    cut off by the restart, because hosted indexing runs inside this process.
+    """
+    connection.exec_driver_sql("""UPDATE paper SET index_version = 1,
+        abstract = COALESCE((SELECT left(string_agg(body, ' ' ORDER BY idx), 1500) FROM chunks
+                             WHERE paper_id = paper.id AND kind = 'text' AND page = 1), '')
+        WHERE index_version = 0 AND index_error IS NULL AND abstract = '' AND indexed_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM chunks WHERE paper_id = paper.id AND kind = 'text')""")
+    connection.exec_driver_sql("""UPDATE paper SET index_error = 'Indexing was interrupted. Retry to finish it.'
+        WHERE index_version = 0 AND index_error IS NULL""")
 
 
 def reserve() -> bool:

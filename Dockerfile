@@ -14,9 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080
 WORKDIR /app
 
-# Headless OpenCV (RapidOCR) and onnxruntime need these shared libraries.
+# onnxruntime needs OpenMP.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 \
+    && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /bin/sh litflow
 
@@ -31,7 +31,7 @@ USER litflow
 
 # Cache MiniLM embeddings at build time so the hosted worker never downloads
 # models at runtime. The file stays in the image, not in Git.
-RUN python -m backend.services.vector_store
+RUN python -m backend.setup_models --text-only
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

@@ -9,9 +9,16 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', extra='ignore')
 
     local_llm_base_url: str = 'http://localhost:11434/v1'
-    local_llm_model: str = Field(default='inkling-2-mini', min_length=1)
+    local_llm_model: str = Field(default='qwen3-vl:4b-instruct', min_length=1)
     local_llm_timeout: float = Field(default=120, gt=0)
+    # Blank means: use the chat model if it can see images, else any installed model that can.
+    local_vision_model: str = ''
+    # Reloading weights costs far more than generating an answer, so keep them resident.
+    model_keep_alive: str = '30m'
     data_dir: Path = Path('data')
+    # Papers indexed in parallel. 0 indexes inside the upload request (tests, tiny hosts).
+    index_workers: int = Field(default=3, ge=0, le=8)
+    image_model_dir: Path = Path.home() / '.cache' / 'litflow' / 'siglip'
     pilot: bool = False
     app_origin: str = 'http://localhost:8080'
     supabase_url: str = ''

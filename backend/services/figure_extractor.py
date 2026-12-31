@@ -1,6 +1,6 @@
 """Locate illustrations in PDF coordinates so exports always use the source page."""
 import re
-from functools import lru_cache
+from pathlib import Path
 
 import pymupdf as pdf
 
@@ -28,7 +28,10 @@ def _page_items(page: pdf.Page) -> list[dict]:
         if box.width >= 42 and box.height >= 28 and box.get_area() < page.rect.get_area() * .91:
             regions.append((box, image['xref']))
     # Vector diagrams are frequently many paths, arrows and text spans, with no image object.
-    for box in page.cluster_drawings(x_tolerance=14, y_tolerance=14):
+    # Dense scatter plots can hold 100k paths; a sample is enough to find their outline.
+    drawings = page.get_drawings()
+    drawings = drawings[::len(drawings) // 4000 + 1]
+    for box in page.cluster_drawings(drawings=drawings, x_tolerance=14, y_tolerance=14):
         if box.width >= 45 and box.height >= 24 and box.get_area() < page.rect.get_area() * .88:
             regions.append((box, 0))
 
@@ -75,18 +78,6 @@ def _page_items(page: pdf.Page) -> list[dict]:
     return items
 
 
-@lru_cache(maxsize=1)
-def _ocr():
-    from pathlib import Path
-    import rapidocr
-    models = Path(rapidocr.__file__).parent / 'models'
-    # Use packaged weights explicitly. A missing file should not trigger a network download.
-    return rapidocr.RapidOCR(params={'Det.model_path': str(models / 'PP-OCRv6_det_small.onnx'),
-                            'Rec.model_path': str(models / 'PP-OCRv6_rec_small.onnx'),
-                            'EngineConfig.onnxruntime.intra_op_num_threads': 2,
-                            'EngineConfig.onnxruntime.inter_op_num_threads': 1})
-
-
 def _crop(page: pdf.Page, item: dict, longest: int, scale: float) -> bytes:
     box = pdf.Rect(item['rect'])
     if not item['xref']:
@@ -96,19 +87,23 @@ def _crop(page: pdf.Page, item: dict, longest: int, scale: float) -> bytes:
     return page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=box, annots=False).tobytes('png')
 
 
-def scan(paper_id: str) -> list[dict]:
-    path = path_for(paper_id)
-    with pdf_lock, pdf.open(path) as doc:
-        items = [item for page in doc for item in _page_items(page)]
-    # OCR runs on the actual figure pixels, outside PyMuPDF's lock. Only store searchable labels.
-    for item in items:
-        if item['raster']:
-            with pdf_lock, pdf.open(path) as doc:
-                image = _crop(doc[item['page'] - 1], item, 1050, 2)
-            output = _ocr()(image, use_cls=False)
-            if output.txts:
-                item['labels'] = (item['labels'] + ' ' + ' '.join(output.txts)).strip()[:1200]
-    return items
+def scan(path: Path, previews_wanted: bool = True) -> tuple[list[dict], list[bytes]]:
+    """Return every figure and, for the image encoder, a small preview of each."""
+    items, previews = [], []
+    with pdf.open(path) as doc:
+        for page in doc:
+            for item in _page_items(page):
+                items.append(item)
+                if previews_wanted:
+                    previews.append(_crop(page, item, 448, 1.5))
+    # MuPDF otherwise keeps up to 256 MB of decoded fonts and images after the file is closed.
+    pdf.TOOLS.store_shrink(100)
+    return items, previews
+
+
+def preview(paper_id: str, item: dict, longest: int) -> bytes:
+    with pdf_lock, pdf.open(path_for(paper_id)) as doc:
+        return _crop(doc[item['page'] - 1], item, longest, 2)
 
 
 def export(paper_id: str, item: dict, original: bool) -> tuple[bytes, str, str]:

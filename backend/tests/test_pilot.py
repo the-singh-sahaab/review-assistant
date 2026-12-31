@@ -1,17 +1,23 @@
 """Hosted-edition boundary tests that do not require external Supabase services."""
+import asyncio
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import UUID
 
 import httpx
+import pymupdf
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from backend import pilot
 from backend.config import settings
 from backend.db import database
+from backend.services import ingest
 
 USER = UUID('11111111-1111-4111-8111-111111111111')
 
@@ -37,8 +43,10 @@ class EndpointApp:
         app.add_api_route('/api/config', lambda: {'pilot': True})
         app.add_api_route('/api/who', self.who)
         app.add_api_route('/api/chat', self.ok, methods=['POST'])
-        app.add_api_route('/api/table/extract/{paper}', self.ok, methods=['POST'])
+        app.add_api_route('/api/draft', self.ok, methods=['POST'])
         app.add_api_route('/api/model', self.ok, methods=['POST'])
+        app.add_api_route('/api/crash', self.crash)
+        app.add_middleware(CORSMiddleware, allow_origins=['https://litflow.example'])
         self.client = TestClient(app)
 
     @staticmethod
@@ -46,6 +54,10 @@ class EndpointApp:
         owner = pilot.identity.get()
         return {'user': str(owner.user), 'tab': owner.tab, 'folder': str(owner.folder),
                 'exists': owner.folder.is_dir()}
+
+    @staticmethod
+    def crash():
+        raise RuntimeError('secret detail')
 
     @staticmethod
     def ok():
@@ -106,7 +118,7 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(self.api.post('/api/model', json={}, headers=self.bearer).status_code, 200)
         self.assertFalse(self.reserve.called)
         self.assertEqual(self.api.post('/api/chat', json={}, headers=self.bearer).status_code, 200)
-        self.assertEqual(self.api.post('/api/table/extract/abc', json={}, headers=self.bearer).status_code, 200)
+        self.assertEqual(self.api.post('/api/draft', json={}, headers=self.bearer).status_code, 200)
         self.assertEqual(self.reserve.call_count, 2)
         self.reserve.return_value = False
         response = self.api.post('/api/chat', json={}, headers=self.bearer)
@@ -119,6 +131,43 @@ class MiddlewareTests(unittest.TestCase):
             response = self.api.get('/api/who', headers=self.bearer)
         self.assertEqual(response.status_code, 503)
         self.assertIn('unavailable', response.json()['detail'])
+
+    def test_a_crash_is_readable_from_the_page(self):
+        with self.assertLogs(level='ERROR'):
+            response = self.api.get('/api/crash', headers={**self.bearer, 'Origin': 'https://litflow.example'})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.headers['access-control-allow-origin'], 'https://litflow.example')
+        self.assertNotIn('secret', response.text)
+
+
+class IndexingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_papers_take_turns_and_text_comes_first(self):
+        running, order = [], []
+
+        def stage(paper_id, step):
+            self.assertFalse(running)
+            running.append(paper_id)
+            time.sleep(.01)
+            running.pop()
+            order.append((step, paper_id))
+            return paper_id != 'broken'
+
+        with patch.object(ingest, 'run_stage', stage), patch.object(ingest, '_one_at_a_time', asyncio.Semaphore(1)):
+            await asyncio.gather(*map(ingest.process_in_turn, ('a', 'broken', 'b')))
+        self.assertEqual(order, [(ingest.TEXT, 'a'), (ingest.TEXT, 'broken'), (ingest.TEXT, 'b'),
+                                 (ingest.FIGURES, 'a'), (ingest.FIGURES, 'b')])
+
+    def test_figures_are_found_in_a_separate_process(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'paper.pdf')
+            with pymupdf.open() as doc:
+                page = doc.new_page()
+                page.draw_rect((100, 100, 400, 300), fill=(0, 0, 1))
+                page.insert_text((100, 320), 'Figure 1. Map of the study area')
+                doc.save(path)
+            items, previews = ingest._scan_apart(path)
+        self.assertIn('Map of the study area', items[0]['caption'])
+        self.assertEqual(previews, [])
 
 
 class FakeClient:

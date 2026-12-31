@@ -26,3 +26,4 @@ dist/
 .vercel/
 *.pem
 *.key
+dist-hosted/

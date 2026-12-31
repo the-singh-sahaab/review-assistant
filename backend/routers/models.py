@@ -1,32 +1,37 @@
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import StreamingResponse
 
 from backend.db.database import DB
 from backend.db.models import ModelPreference
 from backend.config import settings
 from backend.schemas import ModelSelection
-from backend.services import llm_client, vector_store
+from backend.services import image_encoder, llm_client, vector_store
 
 router = APIRouter()
 
 
+async def describe(model: str) -> dict:
+    return {**await llm_client.status(model), 'embeddings': vector_store.ready(), 'images': image_encoder.ready()}
+
+
 @router.get('/health')
 async def health(db: DB):
-    return {**await llm_client.status(llm_client.selected(db)), 'embeddings': vector_store.ready()}
+    return await describe(llm_client.selected(db))
 
 
 @router.put('/model')
-async def select_model(choice: ModelSelection, db: DB):
-    status = await llm_client.status(choice.model)
+async def select_model(choice: ModelSelection, db: DB, background: BackgroundTasks):
+    status = await describe(choice.model)
     if status['state'] == 'offline':
         raise HTTPException(503, 'Local model server offline. Check the connection and try again.')
     if status['state'] != 'connected':
         raise HTTPException(422, 'Select an installed local model. Refresh the list and try again.')
     db.merge(ModelPreference(server=llm_client.server, name=status['model']))
     db.commit()
-    return {**status, 'embeddings': vector_store.ready()}
+    background.add_task(llm_client.preload, status['model'])
+    return status
 
 
 @router.post('/model/install')

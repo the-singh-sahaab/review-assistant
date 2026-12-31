@@ -1,102 +1,97 @@
-import logging
 from hashlib import sha256
-from threading import Lock
 
 import pymupdf
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
-from sqlmodel import Session, select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import case, func, select
 
-from backend.db.database import DB, chronological, require_paper, workspace
-from backend.db.models import FigureIndex, Paper, now
-from backend.schemas import Metadata
+from backend.db.database import DB, chronological, require_paper
+from backend.db.models import FigureIndex, Paper
+from backend.schemas import Metadata, PaperOut
 from backend.config import settings
 from backend.pilot import storage
-from backend.services import figure_extractor, pdf_processor, vector_store
+from backend.services import figure_extractor, ingest, pdf_processor, vector_store
 
 router = APIRouter(prefix='/papers')
-write_lock = Lock()
 MAX_BYTES = 50 * 1024 * 1024
 
 
-@router.get('')
+@router.get('', response_model=list[PaperOut])
 def papers(db: DB):
-    return db.exec(select(Paper).order_by(Paper.created.desc())).all()
-
-
-@router.get('/timeline')
-def timeline(db: DB):
     return chronological(db)
 
 
-def _index_paper(paper_id: str) -> None:
-    # Runs after the upload response: the paper is already stored, so a failure
-    # here only leaves it unindexed (logged) instead of breaking the upload.
-    try:
-        vector_store.index_pages(paper_id, pdf_processor.iter_page_texts(paper_id))
-        with Session(workspace()) as db:
-            paper = db.get(Paper, paper_id)
-            if paper is not None:
-                paper.indexed_at = now()
-                db.add(paper)
-                db.commit()
-    except Exception:
-        logging.exception('Indexing failed for paper %s', paper_id)
+@router.get('/progress')
+def progress(db: DB):
+    """Small summary to poll while indexing, instead of refetching the whole library."""
+    indexed, finished, failed = (func.count(column) for column in (
+        case((Paper.indexed_at.is_not(None) & Paper.index_error.is_(None), 1)),
+        case((Paper.index_version > 0, 1)), Paper.index_error))
+    total, indexed, finished, failed = db.exec(select(func.count(Paper.id), indexed, finished, failed)).one()
+    stages = ingest.activity()
+    titles = {key: title for key, title in db.exec(select(Paper.id, Paper.title).where(Paper.id.in_(stages)))} if stages else {}
+    return {'total': total, 'searchable': indexed, 'ready': finished, 'failed': failed,
+            'active': [{'title': titles.get(key, ''), 'stage': 'figures' if stage else 'text'}
+                       for key, stage in stages.items()]}
 
 
-@router.post('', status_code=201)
+def schedule(paper_id: str, background: BackgroundTasks) -> None:
+    if settings.pilot:
+        # Runs after the response, still inside the caller's authenticated workspace.
+        background.add_task(ingest.process_in_turn, paper_id)
+    elif not settings.index_workers:
+        background.add_task(ingest.process, paper_id)
+    else:
+        ingest.enqueue(paper_id)
+
+
+@router.post('', status_code=201, response_model=PaperOut)
 def upload(file: UploadFile, db: DB, background: BackgroundTasks):
     data = file.file.read(MAX_BYTES + 1)
     filename = (file.filename or '').replace('\\', '/').split('/')[-1].strip() or None
     if len(data) > MAX_BYTES:
         raise HTTPException(413, 'PDF exceeds the 50 MB limit.')
+    if not vector_store.ready():
+        raise HTTPException(503, 'Install the search models first: python -m backend.setup_models')
+    digest = sha256(data).hexdigest()
+    if db.exec(select(Paper.id).where(Paper.digest == digest)).first():
+        raise HTTPException(409, 'This PDF is already in your library.')
     try:
-        metadata, pages = pdf_processor.parse_pdf(data, filename or 'Untitled')
+        metadata, pages = pdf_processor.inspect(data, filename or 'Untitled')
     except (ValueError, pymupdf.FileDataError, RuntimeError) as exc:
         raise HTTPException(422, str(exc) if isinstance(exc, ValueError) else 'Cannot read this PDF.')
-    if not vector_store.ready():
-        raise HTTPException(503, 'Install embeddings first: python -m backend.services.vector_store')
-    digest = sha256(data).hexdigest()
-    with write_lock:
-        if db.exec(select(Paper).where(Paper.digest == digest)).first():
-            raise HTTPException(409, 'This PDF is already in your library.')
-        paper = Paper(**metadata.model_dump(), filename=filename, pages=len(pages), digest=digest)
-        path = pdf_processor.path_for(paper.id, fetch=False)
-        stored = False
-        try:
-            if settings.pilot:
-                storage('POST', paper.id, data)
-                stored = True
-                db.add(paper)
-                db.commit()
-                del data  # release upload bytes before encoding (peak memory)
-                background.add_task(_index_paper, paper.id)
-            else:
-                path.write_bytes(data)
-                vector_store.index(paper.id, pdf_processor.chunks(pages))
-                paper.indexed_at = now()
-                db.add(paper)
-                db.commit()
-        except Exception as exc:
-            db.rollback()
-            path.unlink(missing_ok=True)
-            vector_store.delete(paper.id)
-            if stored:
-                storage('DELETE', paper.id)
-            raise HTTPException(500, 'Could not index this paper. Check storage and embeddings.') from exc
+    paper = Paper(**metadata.model_dump(), filename=filename, pages=pages, digest=digest)
+    path = pdf_processor.path_for(paper.id, fetch=False)
+    try:
+        if settings.pilot:
+            storage('POST', paper.id, data)
+        else:
+            path.write_bytes(data)
+        db.add(paper)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        if settings.pilot:
+            storage('DELETE', paper.id)
+        if isinstance(exc, IntegrityError):  # the same file arrived twice in parallel
+            raise HTTPException(409, 'This PDF is already in your library.') from exc
+        raise HTTPException(500, 'Could not store this paper. Check disk space and storage settings.') from exc
+    schedule(paper.id, background)
     return paper
 
 
-@router.post('/{paper_id}/reindex')
+@router.post('/{paper_id}/reindex', response_model=PaperOut)
 def reindex(paper_id: str, db: DB, background: BackgroundTasks):
     paper = require_paper(db, paper_id)
-    paper.indexed_at = None
+    paper.sqlmodel_update({'indexed_at': None, 'index_error': None, 'index_version': 0})
     db.commit()
-    background.add_task(_index_paper, paper.id)
+    schedule(paper.id, background)
     return paper
 
 
-@router.put('/{paper_id}')
+@router.put('/{paper_id}', response_model=PaperOut)
 def update(paper_id: str, metadata: Metadata, db: DB):
     paper = require_paper(db, paper_id)
     paper.sqlmodel_update(metadata.model_dump())
@@ -120,17 +115,17 @@ def figure(paper_id: str, index: int, db: DB, original: bool = False):
     data, mime, ext = figure_extractor.export(paper_id, item, original)
     filename = f'figure-{index + 1}-page-{item["page"]}.{ext}'
     disposition = 'attachment' if original else 'inline'
-    return Response(data, media_type=mime, headers={'Cache-Control': 'private, no-store',
+    return Response(data, media_type=mime, headers={'Cache-Control': 'private, max-age=3600',
                     'Content-Disposition': f'{disposition}; filename="{filename}"'})
 
 
 @router.delete('/{paper_id}', status_code=204)
 def remove(paper_id: str, db: DB):
-    with write_lock:
-        paper = require_paper(db, paper_id)
-        if settings.pilot:
-            storage('DELETE', paper.id)
-        vector_store.delete(paper.id)
-        db.delete(paper)
-        db.commit()
-        pdf_processor.path_for(paper.id, fetch=False).unlink(missing_ok=True)
+    paper = require_paper(db, paper_id)
+    if settings.pilot:
+        storage('DELETE', paper.id)
+    # Remove the row first: an indexer that is mid-way sees it missing and cleans up after itself.
+    db.delete(paper)
+    db.commit()
+    ingest.discard(paper_id)
+    pdf_processor.path_for(paper_id, fetch=False).unlink(missing_ok=True)
