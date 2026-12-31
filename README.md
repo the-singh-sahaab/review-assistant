@@ -141,7 +141,9 @@ Copy `.env.example` to `.env`. The settings that matter locally:
 
 With `PILOT=true`, LitFlow becomes a private, invite-only service on Supabase (sign-in, Postgres with pgvector, file storage) with Ollama or an in-browser model. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Hosted mode has **not yet been run against a live Supabase project**, and the Docker image has not been built. It also has no image encoder, so figure search there uses captions only.
+The live edition is at <https://shubhamsingh02-litflow-web.static.hf.space> (invited emails only). The page is a static Hugging Face Space and the API runs on Render, which redeploys on every push to `lightflow-2.0`. **Publish both together:** a page from one version can call endpoints that the other no longer has.
+
+Hosted mode has no image encoder, so figure search there uses captions only.
 
 ## Limits
 

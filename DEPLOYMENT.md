@@ -92,10 +92,13 @@ Free PaaS tiers often sleep or cap RAM; for reliable shared inference, use a VPS
 
 No containers: the frontend and backend are deployed separately.
 
-- **Frontend — Hugging Face Static Space (free).** Build with the backend URL baked in, then push `frontend/dist` (plus a `README.md` whose frontmatter says `sdk: static`). Push via git + LFS (`assets/*.js`, `*.woff2`): the Hub commit API rejects the minified bundles as binary files. Static Spaces are served from `https://<user>-<space>.static.hf.space`. Keep imports static (Supabase, WebLLM, viz): HF serves LFS files from a signed CDN, and dynamic-import chunks resolve against that CDN base without a signature and fail to load — this caused a blank/error page in testing. The CSP in `frontend/index.html` therefore also allows `https://*.hf.co` scripts and fonts.
+- **Frontend — Hugging Face Static Space (free).** Build with the backend URL baked in, then push `frontend/dist` (plus a `README.md` whose frontmatter says `sdk: static`). Publish it in the same sitting as every push to `lightflow-2.0`, because Render redeploys the API on push and an older page may call endpoints that are gone. Static Spaces are served from `https://<user>-<space>.static.hf.space`. Keep imports static (Supabase, WebLLM, viz): HF serves LFS files from a signed CDN, and dynamic-import chunks resolve against that CDN base without a signature and fail to load — this caused a blank/error page in testing. The CSP in `frontend/index.html` therefore also allows `https://*.hf.co` scripts and fonts.
 
   ```sh
-  VITE_API_BASE=https://<backend-url> npm --prefix frontend run build
+  cd frontend
+  # A separate folder, so the local app keeps its own build.
+  VITE_API_BASE=https://<backend-url> npx vite build --outDir ../dist-hosted --emptyOutDir
+  hf upload <user>/<space> ../dist-hosted . --repo-type space --delete "assets/*"
   ```
 
 - **Backend — Render blueprint (native Python, no Docker).** Dashboard → **New → Blueprint**, select branch `lightflow-2.0`. [`render.yaml`](render.yaml) installs `backend/requirements.txt`, pre-caches embeddings, and starts one Uvicorn worker; health check is `/api/config`. Fill the prompted variables (`APP_ORIGIN` = the frontend's `*.static.hf.space` origin, `ALLOWED_HOSTS` = the backend's own `*.onrender.com` hostname, plus the Supabase values from §1–2). Hugging Face Gradio/Docker Spaces return 402 on free accounts (verified), so HF hosts only the static frontend.

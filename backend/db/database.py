@@ -104,7 +104,24 @@ def provision():
             for name, kind in PAPER_UPGRADES.items():
                 conn.exec_driver_sql(f'ALTER TABLE paper ADD COLUMN IF NOT EXISTS {name} {kind}')
             adopt_paper_chats(conn)
+            settle_hosted_papers(conn)
         _ready.add(schema)
+
+
+def settle_hosted_papers(connection) -> None:
+    """Give every paper a final state the first time a workspace opens after a restart.
+
+    Small hosts cannot re-index a whole library, so papers from the first release keep their
+    passages and borrow page one as an abstract. Anything else still unfinished was
+    cut off by the restart, because hosted indexing runs inside this process.
+    """
+    connection.exec_driver_sql("""UPDATE paper SET index_version = 1,
+        abstract = COALESCE((SELECT left(string_agg(body, ' ' ORDER BY idx), 1500) FROM chunks
+                             WHERE paper_id = paper.id AND kind = 'text' AND page = 1), '')
+        WHERE index_version = 0 AND index_error IS NULL AND abstract = '' AND indexed_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM chunks WHERE paper_id = paper.id AND kind = 'text')""")
+    connection.exec_driver_sql("""UPDATE paper SET index_error = 'Indexing was interrupted. Retry to finish it.'
+        WHERE index_version = 0 AND index_error IS NULL""")
 
 
 def reserve() -> bool:
