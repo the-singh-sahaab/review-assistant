@@ -4,11 +4,14 @@ Queries run on the CPU (a few milliseconds, no competition with the chat model f
 Bulk indexing uses the same weights through Ollama when `all-minilm:l6-v2` is installed; the
 two agree to ~0.9996 cosine, so vectors from either can share one collection.
 """
+import ctypes
 import gc
 import logging
 import os
+import sys
 import tarfile
 import time
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -88,6 +91,10 @@ def release() -> None:
     with _lock:
         _session = None
     gc.collect()
+    if sys.platform == 'linux':
+        # glibc keeps freed memory for itself unless asked; the host counts it as still in use.
+        with suppress(OSError, AttributeError):
+            ctypes.CDLL(None).malloc_trim(0)
 
 
 def _unit(vectors: np.ndarray) -> np.ndarray:

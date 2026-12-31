@@ -1,5 +1,6 @@
 """Hosted-edition boundary tests that do not require external Supabase services."""
 import asyncio
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 import httpx
+import pymupdf
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
@@ -154,6 +156,18 @@ class IndexingTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*map(ingest.process_in_turn, ('a', 'broken', 'b')))
         self.assertEqual(order, [(ingest.TEXT, 'a'), (ingest.TEXT, 'broken'), (ingest.TEXT, 'b'),
                                  (ingest.FIGURES, 'a'), (ingest.FIGURES, 'b')])
+
+    def test_figures_are_found_in_a_separate_process(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'paper.pdf')
+            with pymupdf.open() as doc:
+                page = doc.new_page()
+                page.draw_rect((100, 100, 400, 300), fill=(0, 0, 1))
+                page.insert_text((100, 320), 'Figure 1. Map of the study area')
+                doc.save(path)
+            items, previews = ingest._scan_apart(path)
+        self.assertIn('Map of the study area', items[0]['caption'])
+        self.assertEqual(previews, [])
 
 
 class FakeClient:

@@ -7,8 +7,11 @@ dropping 1,000 PDFs makes the library usable long before the last figure is anal
 import asyncio
 import logging
 import multiprocessing
+import os
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import suppress
 from itertools import count
+from pathlib import Path
 from queue import PriorityQueue
 from threading import Lock, Thread
 
@@ -36,14 +39,33 @@ class Unreadable(Exception):
     """The PDF itself is the problem; the message is shown to the user."""
 
 
-def _read(function, paper_id: str, *args):
+def _read(function, paper_id: str):
     path = pdf_processor.path_for(paper_id)
     if _readers:
         # Parsing is CPU-bound and PyMuPDF is not thread-safe: processes give real parallelism
         # and never block the chat requests served by this one.
-        return _readers.submit(function, path, *args).result()
+        return _readers.submit(function, path).result()
     with pdf_processor.pdf_lock:
-        return function(path, *args)
+        return function(path)
+
+
+def _yield_to_server() -> None:
+    """Make this process the one that waits for the CPU, and the one stopped if memory runs out."""
+    if hasattr(os, 'nice'):
+        os.nice(10)
+        with suppress(OSError):
+            Path('/proc/self/oom_score_adj').write_text('1000')
+
+
+def _scan_apart(path: Path) -> tuple[list[dict], list[bytes]]:
+    """Find figures in a process of its own that ends with the paper.
+
+    MuPDF holds Python's global lock while it reads a drawing. On a tenth of a CPU that froze
+    the whole server for seconds, long enough for the host to fail its health check.
+    """
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn'),
+                             initializer=_yield_to_server) as child:
+        return child.submit(figure_extractor.scan, path, False).result()
 
 
 def _update(paper_id: str, **values) -> bool:
@@ -85,7 +107,10 @@ def _repair_title(paper_id: str, heading: str) -> None:
 
 
 def index_figures(paper_id: str) -> None:
-    items, previews = _read(figure_extractor.scan, paper_id, not settings.pilot)
+    if settings.pilot:
+        items, previews = _scan_apart(pdf_processor.path_for(paper_id))
+    else:
+        items, previews = _read(figure_extractor.scan, paper_id)
     if not settings.pilot:
         keyword_index.store(paper_id, 'figure', [(i['page'], f"{i['caption']} {i['labels']}") for i in items])
     vector_store.store_figures(paper_id, items, previews)
