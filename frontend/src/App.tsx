@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Library, FilePenLine, History, MessageSquare, Pin, Settings2, X, type LucideIcon } from 'lucide-react'
-import { api } from './api'
+import { api, demo } from './api'
 import { answerInBrowser, browserName } from './api/browserModel'
+import AboutDemo, { leaveDemo } from './components/AboutDemo'
 import type { Profile } from './components/Account'
 import ClearChat from './components/ClearChat'
 import Conversation from './components/Conversation'
@@ -149,13 +150,13 @@ export default function App({ profile }: { profile?: Profile }) {
       className="flex h-dvh flex-col overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault()
-        if (e.dataTransfer.types.includes('Files')) setDragging(true)
+        if (!demo && e.dataTransfer.types.includes('Files')) setDragging(true)
       }}
       onDragLeave={(e) => !e.relatedTarget && setDragging(false)}
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        void library.upload([...e.dataTransfer.files])
+        if (!demo) void library.upload([...e.dataTransfer.files])
       }}
     >
       {[files, folder].map((ref, i) => (
@@ -182,7 +183,7 @@ export default function App({ profile }: { profile?: Profile }) {
           <ActivityButton icon={Pin} label="Notes and pinned insights" active={side === 'notes'} onClick={() => toggleSide('notes')} />
           <ActivityButton icon={FilePenLine} label="Draft" active={main === 'draft'} onClick={() => show('draft')} />
           <div className="mt-auto">
-            <ActivityButton icon={Settings2} label="Settings" onClick={() => setSettings(true)} />
+            <ActivityButton icon={Settings2} label={demo ? 'About this demo' : 'Settings'} onClick={() => setSettings(true)} />
           </div>
         </nav>
         {side && (
@@ -210,6 +211,7 @@ export default function App({ profile }: { profile?: Profile }) {
               {main === 'chat' ? 'Library chat' : 'Draft'}
               {main === 'chat' && !!papers.length && <span className="ml-2 text-small font-normal text-faint">across {papers.length} papers</span>}
             </h1>
+            {demo && <button className="text-btn mr-2" onClick={leaveDemo}>Leave demo</button>}
             {main === 'chat' && <ClearChat thread="library" report={report} />}
           </header>
           <div className="min-h-0 flex-1" hidden={main !== 'chat'}>
@@ -267,7 +269,8 @@ export default function App({ profile }: { profile?: Profile }) {
           />
         )
       })}
-      {settings && <SettingsDialog health={health} switching={switching} selectModel={selectModel} refresh={check} profile={profile} close={() => setSettings(false)} />}
+      {settings && demo && <AboutDemo close={() => setSettings(false)} />}
+      {settings && !demo && <SettingsDialog health={health} switching={switching} selectModel={selectModel} refresh={check} profile={profile} close={() => setSettings(false)} />}
       {selected && (
         <PaperDetails
           key={selected.id}

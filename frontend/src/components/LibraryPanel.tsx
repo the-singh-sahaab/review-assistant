@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Check, FileUp, FolderUp, Info, ListChecks, Search, Trash2, X } from 'lucide-react'
+import { demo } from '../api'
 import type { Paper } from '../types'
 import ConfirmButton from './ConfirmButton'
 
@@ -50,7 +51,7 @@ export default function LibraryPanel({ papers, loaded, offline, discussed, addFi
         <h2 className="flex-1">{selection ? `${picked.length} selected` : 'Library'}</h2>
         {selection ? (
           <button className="icon-btn" title="Stop selecting" aria-label="Stop selecting" disabled={removing} onClick={() => setSelection(undefined)}><X size={16} /></button>
-        ) : <>
+        ) : !demo && <>
         {!!papers.length && <button className="icon-btn" title="Select papers" aria-label="Select papers" onClick={() => setSelection(new Set())}><ListChecks size={16} /></button>}
         <button className="icon-btn" title="Add PDFs" aria-label="Add PDFs" onClick={addFiles}><FileUp size={16} /></button>
         <button className="icon-btn" title="Add a folder of PDFs" aria-label="Add a folder of PDFs" onClick={addFolder}><FolderUp size={16} /></button>

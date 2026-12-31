@@ -1,9 +1,12 @@
 import { Download } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
-import { accessToken, api } from '../api'
+import { accessToken, api, demo } from '../api'
 import { modelReady } from '../api/browserModel'
 import type { Report } from '../types'
 import Prose from './Prose'
+
+/** Kept by the api rather than in this browser. */
+const remote = () => demo || !!accessToken
 
 export default function DraftStudio({
   papers,
@@ -15,8 +18,8 @@ export default function DraftStudio({
   report: Report
 }) {
   const [focus, setFocus] = useState('')
-  const [draft, setDraft] = useState(() => accessToken ? '' : localStorage.getItem('litflow-draft') || '')
-  const [loading,setLoading] = useState(!!accessToken)
+  const [draft, setDraft] = useState(() => remote() ? '' : localStorage.getItem('litflow-draft') || '')
+  const [loading,setLoading] = useState(remote)
   const saves = useRef(Promise.resolve())
   const timer = useRef<number>()
   const queued = useRef<string>()
@@ -24,7 +27,7 @@ export default function DraftStudio({
     saves.current = saves.current.then(async () => {await api.saveDraft(content)}).catch(report)
   }
   useEffect(() => {
-    if (!accessToken) return
+    if (!remote()) return
     let active = true
     api.savedDraft()
       .then(({content}) => {if (active) setDraft(content)})
@@ -43,7 +46,7 @@ export default function DraftStudio({
   const [preview, setPreview] = useState(false)
   function save(content: string, immediate = false) {
     setDraft(content)
-    if (accessToken) {
+    if (remote()) {
       queued.current = content
       window.clearTimeout(timer.current)
       if (immediate) {
@@ -106,7 +109,7 @@ export default function DraftStudio({
           else void generate()
         }}
       >
-        <input
+        {!demo && <input
           className="field h-10 min-w-48 flex-1"
           placeholder="Optional focus, e.g. how evaluation methods changed"
           aria-label="Draft focus"
@@ -114,7 +117,7 @@ export default function DraftStudio({
           disabled={busy}
           onChange={(e) => setFocus(e.target.value)}
           maxLength={800}
-        />
+        />}
         <button className={`btn ${busy ? '' : 'btn-main'}`} disabled={!papers || loading}>
           {busy ? 'Stop' : draft ? 'Write again' : 'Write draft'}
         </button>
@@ -138,7 +141,7 @@ export default function DraftStudio({
         ) : (
           <textarea
             className="min-h-0 flex-1 resize-none bg-transparent p-6 outline-none"
-            placeholder={`Write here, or start from a generated draft. Edits are saved ${accessToken ? 'to your workspace' : 'in this browser'}.`}
+            placeholder={`Write here, or start from a generated draft. Edits ${demo ? 'last until you leave the demo' : `are saved ${accessToken ? 'to your workspace' : 'in this browser'}`}.`}
             aria-label="Review draft"
             value={draft}
             disabled={busy || loading}

@@ -3,8 +3,9 @@ import type { Session, SupabaseClient } from '@supabase/supabase-js'
 // Static (not dynamic) import: on Hugging Face Spaces the bundle is served from a
 // CDN whose unsigned sibling-chunk URLs refuse dynamic imports. See DEPLOYMENT.md.
 import { createClient } from '@supabase/supabase-js'
-import { API_BASE, api, authorize } from '../api'
+import { API_BASE, api, authorize, openDemo } from '../api'
 import App from '../App'
+import { DEMO_HASH } from './AboutDemo'
 
 export type Profile = { name: string; email: string; logout(): Promise<void>; edit(): Promise<void> }
 
@@ -47,14 +48,31 @@ async function fetchConfig(waiting: (notice: string) => void): Promise<Config> {
 
 /** Decide between the local app, the sign-in form and a signed-in workspace. */
 export default function Account() {
-  const [view, setView] = useState<'starting' | 'local' | 'signin' | 'app'>('starting')
+  const [view, setView] = useState<'starting' | 'local' | 'signin' | 'app' | 'demo'>('starting')
   const [client, setClient] = useState<SupabaseClient>()
   const [profile, setProfile] = useState<Profile>()
   const [notice, setNotice] = useState('')
   const [stuck, setStuck] = useState(false)
   const user = useRef('')
+  const demoing = useRef(false)
+
+  function startDemo() {
+    setNotice('')
+    // Set first, so a late reply from the server cannot replace the demo while it loads.
+    demoing.current = true
+    openDemo().then(() => {
+      // Makes the demo linkable, and a reload stay in it.
+      history.replaceState(null, '', DEMO_HASH)
+      setView('demo')
+    }).catch((error: Error) => {
+      demoing.current = false
+      setStuck(true)
+      setNotice(error.message)
+    })
+  }
 
   useEffect(() => {
+    if (location.hash === DEMO_HASH) return startDemo()
     let dispose: (() => void) | undefined
 
     function listen(config: Config) {
@@ -68,6 +86,7 @@ export default function Account() {
     }
 
     function signedIn(auth: SupabaseClient, session: Session | null) {
+      if (demoing.current) return
       if (!session) {
         if (user.current) location.reload()
         else setView('signin')
@@ -113,7 +132,8 @@ export default function Account() {
     fetchConfig(known ? () => undefined : setNotice).then((config) => {
       if (known) {
         if (config.url !== known.url || config.key !== known.key) location.reload()
-      } else if (!config.pilot) setView('local')
+      } else if (demoing.current) return
+      else if (!config.pilot) setView('local')
       else if (!config.ready) setNotice('LitFlow is not fully set up on the server yet.')
       else {
         setNotice('')
@@ -128,21 +148,25 @@ export default function Account() {
   }, [])
 
   if (view === 'local') return <App />
+  if (view === 'demo') return <App />
   if (view === 'app') return <App profile={profile} />
-  if (view === 'signin') return <SignIn client={client!} notice={notice} />
+  if (view === 'signin') return <SignIn client={client!} notice={notice} demo={startDemo} />
   return (
     <main className="grid min-h-screen place-items-center p-6 text-center text-dim">
       <div className="space-y-4">
         {!stuck && <div className="boot-spin mx-auto" />}
         <p className="text-lead text-ink">{stuck ? 'LitFlow could not open' : 'Opening LitFlow'}</p>
         <p role="status" className="min-h-6">{notice}</p>
-        {stuck && <button className="btn" onClick={() => location.reload()}>Try again</button>}
+        <div className="flex justify-center gap-2">
+          {stuck && <button className="btn" onClick={() => location.reload()}>Try again</button>}
+          {!!notice && API_BASE && <button className="btn btn-main" onClick={startDemo}>See a demo</button>}
+        </div>
       </div>
     </main>
   )
 }
 
-function SignIn({ client, notice: initial }: { client: SupabaseClient; notice: string }) {
+function SignIn({ client, notice: initial, demo }: { client: SupabaseClient; notice: string; demo(): void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [notice, setNotice] = useState(initial)
@@ -172,6 +196,10 @@ function SignIn({ client, notice: initial }: { client: SupabaseClient; notice: s
           <button className="btn btn-main w-full">{password ? 'Sign in with password' : 'Email me a sign-in link'}</button>
         </form>
         {notice && <p role="status" className="text-dim">{notice}</p>}
+        <div className="space-y-4 border-t border-line pt-6">
+          <p className="text-dim">No invitation? Look around with six sample papers. No account needed.</p>
+          <button className="btn w-full" onClick={demo}>See a demo</button>
+        </div>
       </div>
     </main>
   )
