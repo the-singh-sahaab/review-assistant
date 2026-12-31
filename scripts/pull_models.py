@@ -11,7 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 
-RECOMMENDED = ['llama3.2:3b', 'qwen3:4b', 'nemotron-3-nano:4b']
+RECOMMENDED = ['qwen3-vl:4b-instruct', 'all-minilm:l6-v2']
 URL = os.getenv('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/') + '/api/pull'
 
 

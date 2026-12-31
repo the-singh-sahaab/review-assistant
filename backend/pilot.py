@@ -90,8 +90,7 @@ class WorkspaceMiddleware:
             try:
                 try:
                     await run_in_threadpool(database.provision)
-                    if req.method == 'POST' and (scope['path'].startswith(('/api/chat', '/api/table/extract'))
-                                                 or scope['path'] == '/api/draft'):
+                    if req.method == 'POST' and scope['path'].startswith(('/api/chat', '/api/draft')):
                         if not await run_in_threadpool(database.reserve):
                             return await JSONResponse({'detail': 'Daily request limit reached.'}, status_code=429)(
                                 scope, receive, send)

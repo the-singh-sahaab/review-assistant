@@ -37,7 +37,7 @@ class EndpointApp:
         app.add_api_route('/api/config', lambda: {'pilot': True})
         app.add_api_route('/api/who', self.who)
         app.add_api_route('/api/chat', self.ok, methods=['POST'])
-        app.add_api_route('/api/table/extract/{paper}', self.ok, methods=['POST'])
+        app.add_api_route('/api/draft', self.ok, methods=['POST'])
         app.add_api_route('/api/model', self.ok, methods=['POST'])
         self.client = TestClient(app)
 
@@ -106,7 +106,7 @@ class MiddlewareTests(unittest.TestCase):
         self.assertEqual(self.api.post('/api/model', json={}, headers=self.bearer).status_code, 200)
         self.assertFalse(self.reserve.called)
         self.assertEqual(self.api.post('/api/chat', json={}, headers=self.bearer).status_code, 200)
-        self.assertEqual(self.api.post('/api/table/extract/abc', json={}, headers=self.bearer).status_code, 200)
+        self.assertEqual(self.api.post('/api/draft', json={}, headers=self.bearer).status_code, 200)
         self.assertEqual(self.reserve.call_count, 2)
         self.reserve.return_value = False
         response = self.api.post('/api/chat', json={}, headers=self.bearer)

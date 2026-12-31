@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -31,11 +32,32 @@ class Paper(SQLModel, table=True):
     pages: int
     digest: str = Field(unique=True)
     created: datetime = Field(default_factory=now)
+    # Text is searchable from this moment; figures follow in a second pass.
     indexed_at: datetime | None = None
+    # Pipeline version that last finished. Older rows are re-indexed at startup.
+    index_version: int = 0
+    index_error: str | None = None
+    abstract: str = ''
+
+    @property
+    def searchable(self) -> bool:
+        return self.indexed_at is not None
+
+    @property
+    def status(self) -> str:
+        if self.index_error:
+            return 'failed'
+        if self.index_version:
+            return 'ready'
+        return 'figures' if self.indexed_at else 'queued'
 
     @property
     def citation(self) -> str:
-        return f'{self.author or self.title[:60]}, {self.year or "n.d."}'
+        """Short author label: long author lists waste context and are easy to garble."""
+        lead = re.split(r'[;,&]|\band\b', self.author)[0].strip()
+        several = ';' in self.author or self.author.count(',') > 1 or ' and ' in self.author
+        name = (lead + ' et al.' if several else lead) if lead else ' '.join(self.title.split()[:6])
+        return f'{name}, {self.year or "n.d."}'
 
 
 class FigureIndex(SQLModel, table=True):
@@ -43,9 +65,12 @@ class FigureIndex(SQLModel, table=True):
     items: list[dict] = Field(sa_type=JSON)
 
 
-class ChatExchange(SQLModel, table=True):
+class Exchange(SQLModel, table=True):
+    """One question and its reply. `thread` is 'library', 'timeline' or a paper id."""
     id: str = Field(default_factory=identifier, primary_key=True)
-    paper_id: str = Field(index=True, foreign_key='paper.id', ondelete='CASCADE')
+    thread: str = Field(index=True)
+    # Set for paper threads only, so deleting a paper also deletes its conversation.
+    paper_id: str | None = Field(default=None, foreign_key='paper.id', ondelete='CASCADE')
     question: str
     answer: str = ''
     sources: list[dict] = Field(default_factory=list, sa_type=JSON)
@@ -61,14 +86,3 @@ class Pin(SQLModel, table=True):
     paper_id: str | None = Field(default=None, foreign_key='paper.id', ondelete='CASCADE')
     content: str
     created: datetime = Field(default_factory=now)
-
-
-class TableColumn(SQLModel, table=True):
-    id: int | None = Field(default=None, primary_key=True)
-    name: str = Field(unique=True)
-
-
-class TableCell(SQLModel, table=True):
-    paper_id: str = Field(primary_key=True, foreign_key='paper.id', ondelete='CASCADE')
-    column_id: int = Field(primary_key=True, foreign_key='tablecolumn.id', ondelete='CASCADE')
-    value: str

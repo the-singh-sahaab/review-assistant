@@ -1,17 +1,15 @@
-import { Download, LoaderCircle, Sparkles } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { accessToken, api } from '../api'
 import type { Report } from '../types'
-import { Prose } from './ChatPanel'
+import Prose from './Prose'
 
 export default function DraftStudio({
   papers,
-  cells,
   pins,
   report,
 }: {
   papers: number
-  cells: number
   pins: number
   report: Report
 }) {
@@ -38,6 +36,9 @@ export default function DraftStudio({
     }
   }, [])
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState('')
+  const request = useRef<AbortController>()
+  useEffect(() => () => request.current?.abort(), [])
   const [preview, setPreview] = useState(false)
   function save(content: string, immediate = false) {
     setDraft(content)
@@ -63,14 +64,25 @@ export default function DraftStudio({
   }
   async function generate() {
     if (draft && !confirm('Replace your current draft?')) return
+    const previous = draft
+    request.current = new AbortController()
     setBusy(true)
+    setPreview(true)
+    setProgress('Starting')
+    let text = ''
     try {
-      save((await api.draft(focus)).draft, true)
-      setPreview(true)
+      await api.draft(focus, request.current.signal, (event) => {
+        if (event.total) setProgress(`Writing, ${event.progress} of ${event.total} papers covered`)
+        if (event.text) setDraft((text += event.text))
+      })
+      save(text, true)
     } catch (error) {
-      report(error)
+      // An unfinished draft must not overwrite the one the user already had.
+      setDraft(previous)
+      if (!request.current.signal.aborted) report(error)
     } finally {
       setBusy(false)
+      setProgress('')
     }
   }
   function download() {
@@ -82,66 +94,55 @@ export default function DraftStudio({
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   return (
-    <div className="page">
-      <h1>Draft Studio</h1>
-      <p>Build a chronological review from your timeline, table, and pinned insights.</p>
-      <div className="surface p-5 space-y-4 mb-7">
-        <div className="text-accent">
-          {papers} papers · {cells} filled cells · {pins} pinned insights
-        </div>
-        {!cells && !pins && (
-          <p className="text-muted">
-            Add notes or fill the comparison table for evidence beyond paper metadata.
-          </p>
-        )}
-        <textarea
-          rows={2}
-          placeholder="Optional focus, e.g. How have evaluation methods evolved?"
-          aria-label="Review focus"
+    <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 pb-6">
+      <form
+        className="flex flex-wrap items-center gap-2 py-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (busy) request.current?.abort()
+          else void generate()
+        }}
+      >
+        <input
+          className="field h-10 min-w-48 flex-1"
+          placeholder="Optional focus, e.g. how evaluation methods changed"
+          aria-label="Draft focus"
           value={focus}
           disabled={busy}
           onChange={(e) => setFocus(e.target.value)}
           maxLength={800}
         />
-      <button className="primary" disabled={!papers || busy || loading} onClick={generate}>
-          {busy ? (
-            <>
-              <LoaderCircle className="animate-spin" /> Synthesizing…
-            </>
-          ) : (
-            <>
-              <Sparkles /> Generate draft
-            </>
-          )}
+        <button className={`btn ${busy ? '' : 'btn-main'}`} disabled={!papers || loading}>
+          {busy ? 'Stop' : draft ? 'Write again' : 'Write draft'}
         </button>
-      </div>
-      <div className="flex gap-4 mb-4 items-center flex-wrap">
-        <button className={!preview ? 'text-accent' : 'text-muted'} onClick={() => setPreview(false)}>
-          Edit
-        </button>
-        <button className={preview ? 'text-accent' : 'text-muted'} onClick={() => setPreview(true)}>
-          Preview
-        </button>
-        <button className="link ml-auto" disabled={!draft} onClick={download}>
-          <Download /> Markdown
-        </button>
-      </div>
-      {preview ? (
-        <div className="surface p-6">
-          <Prose text={draft} />
+        <p role="status" className="basis-full text-small text-faint">
+          {progress || `Built from ${papers} abstracts and ${pins} ${pins === 1 ? 'note' : 'notes'}. Pinned insights steer the argument.`}
+        </p>
+      </form>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden glass rounded-lg">
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2 text-small">
+          {[false, true].map((mode) => (
+            <button key={String(mode)} aria-pressed={preview === mode} className={`rounded px-2 py-1 ${preview === mode ? 'bg-hover text-ink' : 'text-faint hover:text-ink'}`} onClick={() => setPreview(mode)}>
+              {mode ? 'Preview' : 'Edit'}
+            </button>
+          ))}
+          <button className="text-btn ml-auto mr-1" disabled={!draft} onClick={download}>
+            <Download size={16} /> Markdown
+          </button>
         </div>
-      ) : (
-        <textarea
-          className="editor"
-          placeholder={accessToken
-            ? 'Write your review here or generate a starting draft. Edits are saved to your workspace.'
-            : 'Write your review here or generate a starting draft. Edits are saved in this browser.'}
-          aria-label="Review draft"
-          value={draft}
-          disabled={busy || loading}
-          onChange={(e) => save(e.target.value)}
-        />
-      )}
+        {preview ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-6"><Prose text={draft} /></div>
+        ) : (
+          <textarea
+            className="min-h-0 flex-1 resize-none bg-transparent p-6 outline-none"
+            placeholder={`Write here, or start from a generated draft. Edits are saved ${accessToken ? 'to your workspace' : 'in this browser'}.`}
+            aria-label="Review draft"
+            value={draft}
+            disabled={busy || loading}
+            onChange={(e) => save(e.target.value)}
+          />
+        )}
+      </div>
     </div>
   )
 }

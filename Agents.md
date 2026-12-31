@@ -67,7 +67,7 @@ Build a modern, interactive, dark-themed, **100% local** web application that st
 1. Chat across **all uploaded papers** (Global RAG) or open a **per-paper chat** (filtered RAG).
 2. **Pin insights** from any chat (or write personal notes) into a curated synthesis layer.
 3. View an automatic **chronological timeline** of the papers.
-4. Build an **editable, schema-driven comparison table** (exportable to CSV, Markdown, and LaTeX).
+4. **Find and explain figures** across the library, or generate a flowchart from the text when none matches.
 5. Generate a **rough literature review draft** via 3-layer Hierarchical Synthesis.
 
 ---
@@ -97,7 +97,7 @@ Every architectural decision and commit must adhere to these non-negotiable rule
 * **Local Embeddings:** Use **ChromaDB's default local embedding function** (`all-MiniLM-L6-v2` via ONNX) so embeddings run locally on CPU with zero external calls.
 * **PDF Parsing:** `PyMuPDF` (`fitz`) extracting text + page numbers.
 * **Vector Store:** `ChromaDB` (local persistent mode). **Use ONE collection**; tag every chunk with `paper_id` and `page_number` in metadata.
-* **Relational Store:** `SQLite` via `SQLModel` (or `SQLAlchemy` + `Pydantic v2`) for papers, timeline metadata, dynamic table cells, and pinned insights.
+* **Relational Store:** `SQLite` via `SQLModel` (or `SQLAlchemy` + `Pydantic v2`) for papers, timeline metadata, conversations, and pinned insights.
 
 ### Frontend (`/frontend`)
 
@@ -105,7 +105,7 @@ Every architectural decision and commit must adhere to these non-negotiable rule
 * **Styling:** Tailwind CSS + `lucide-react` icons.
 * **Design System (Strict):**
   * **Modern AI Agent Dark Theme** (e.g., deep slate/zinc backgrounds `#09090B` / `#111114`, subtle `1px` borders `#27272A`, crisp high-contrast typography, subtle accent glow for active states).
-  * **Layout:** Left sidebar (uploaded papers list + Global Chat toggle + local LLM connection status indicator), main workspace (tabs/views for **Chat**, **Timeline**, **Comparison Table**, and **Draft Studio**), and a slide-over **Per-Paper Chat Drawer** so users can interrogate a single paper without losing their main context.
+  * **Layout:** Activity bar, side panel (library or notes), main workspace (**Chat** or **Draft**), a **Timeline** panel with its own time-aware chat that opens beside the main chat, and draggable floating **paper chat windows** whose conversations persist until cleared.
   * **Streaming:** Support streaming responses (SSE) in chat views so local token generation feels responsive.
 
 ---
@@ -124,16 +124,15 @@ Every architectural decision and commit must adhere to these non-negotiable rule
 * Users can also add standalone personal notes linked to a `paper_id` or to the overall project.
 * Pinned insights are stored in SQLite (`pinned_insights` table) — never dump raw chat logs into the draft generator.
 
-### 3. Schema-Driven Comparison Table (Not Raw LLM Markdown)
+### 3. Figures and Generated Flowcharts
 
-* Users define custom columns (e.g., *Method*, *Dataset*, *Metrics*, *Limitations*) or load a preset.
-* Backend dynamically builds a Pydantic model for the requested columns and runs structured JSON extraction *per paper* (with JSON parsing fallback/retry logic for local models).
-* Frontend renders an interactive, inline-editable data grid with one-click export to **CSV**, **Markdown**, and **LaTeX (`\begin{tabular}...`)**.
+* Search figures by appearance (SigLIP) and by caption. Show one only if its pixels or caption support the request.
+* Generated flowcharts are JSON links, never model-written SVG or code. Links with a verified quote are cited; the rest are marked as inferred.
 
 ### 4. 3-Layer Hierarchical Synthesis (Draft Generator)
 
 * **Layer 1 (ChromaDB):** Raw PDF chunks — used *only* for Q&A and optional citation verification.
-* **Layer 2 (SQLite):** Compact structured artifacts — Timeline metadata + Comparison Table rows + User Pinned Insights.
+* **Layer 2 (SQLite):** Compact structured artifacts — Timeline metadata + Abstracts + User Pinned Insights.
 * **Layer 3 (Draft):** Synthesize the rough literature review strictly from **Layer 2** so every uploaded paper is represented, the narrative follows a logical arc, and the user's pinned opinions steer the analysis—while keeping prompt sizes fast and manageable for local hardware.
 
 ---
@@ -151,18 +150,17 @@ litflow/
 │   ├── config.py              # Pydantic Settings for local LLM env vars
 │   ├── db/
 │   │   ├── database.py        # SQLite engine & session
-│   │   └── models.py          # SQLModel tables (Paper, Pin, TableCell, etc.)
+│   │   └── models.py          # SQLModel tables (Paper, Exchange, Pin, etc.)
 │   ├── routers/
 │   │   ├── papers.py          # Upload, list, delete, timeline endpoint
 │   │   ├── chat.py            # Global & per-paper streaming RAG endpoints
 │   │   ├── pins.py            # CRUD for pinned insights
-│   │   ├── table.py           # Dynamic column extraction & export
 │   │   └── draft.py           # Hierarchical draft synthesis
 │   └── services/
 │       ├── llm_client.py      # Local OpenAI-compatible wrapper (Ollama / llama.cpp)
 │       ├── pdf_processor.py   # PyMuPDF chunking + metadata extraction
 │       ├── vector_store.py    # ChromaDB wrapper with local embeddings & filtering
-│       ├── table_extractor.py # Dynamic Pydantic schema extraction + JSON guard
+│       ├── retrieval.py       # Hybrid search, timeline sampling
 │       └── synthesizer.py     # Layer 2 -> Layer 3 draft generation
 └── frontend/
     ├── package.json
@@ -171,10 +169,10 @@ litflow/
         ├── api/               # Typed fetch/SSE client functions
         ├── types/             # Shared TypeScript interfaces
         ├── components/
-        │   ├── Sidebar.tsx
-        │   ├── ChatPanel.tsx          # Reused for Global & Per-Paper Drawer
-        │   ├── TimelineView.tsx
-        │   ├── ComparisonTable.tsx
+        │   ├── LibraryPanel.tsx
+        │   ├── Conversation.tsx       # Reused for Global & Per-Paper Drawer
+        │   ├── TimelinePanel.tsx
+        │   ├── PaperWindow.tsx
         │   └── DraftStudio.tsx
         └── App.tsx
 ```

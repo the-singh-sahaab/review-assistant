@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -26,7 +28,7 @@ async def connection():
     # Keep one connection pool per application lifespan, without environment-configured proxies.
     global client, transport
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as transport:
-        client = AsyncOpenAI(base_url=server, api_key='local', max_retries=0,
+        client = AsyncOpenAI(base_url=endpoint, api_key='local', max_retries=0,
                              timeout=settings.local_llm_timeout, http_client=transport)
         yield
 
@@ -36,13 +38,25 @@ if settings.container_ollama:
     server = 'http://ollama:11434/v1'
 if settings.ollama_service_url:
     server = settings.ollama_service_url
+# Windows tries IPv6 first for 'localhost', adding two seconds to every new connection.
+# `server` keeps its configured spelling because saved model preferences are keyed by it.
+endpoint = server.replace('//localhost', '//127.0.0.1')
 ollama = bool(settings.ollama_service_url) or urlsplit(server).port == 11434
+# Small models that fit a 6 GB GPU. The first reads text and figures with one set of weights,
+# so nothing has to be swapped in and out of memory between questions.
 downloads = {
-    'llama3.2:3b': 'Llama 3.2 · 3B',
-    'deepseek-r1:1.5b': 'DeepSeek R1 · 1.5B',
-    'qwen3:4b': 'Qwen 3 · 4B',
+    'qwen3-vl:4b-instruct': 'Qwen3-VL · 4B · text and figures (recommended)',
+    'qwen3-vl:2b-instruct': 'Qwen3-VL · 2B · text and figures, smallest',
+    'llama3.2:3b': 'Llama 3.2 · 3B · fastest text answers',
     'nemotron-3-nano:4b': 'NVIDIA Nemotron 3 Nano · 4B',
+    'all-minilm:l6-v2': 'MiniLM · speeds up indexing on a GPU',
 }
+_cache: dict[str, tuple[float, object]] = {}
+log = logging.getLogger(__name__)
+
+
+def native(path: str) -> str:
+    return endpoint.removesuffix('/v1') + path
 
 
 def selected(db: Session) -> str:
@@ -50,22 +64,81 @@ def selected(db: Session) -> str:
     return preference.name if preference else settings.local_llm_model
 
 
-async def installed() -> list[str]:
-    # Ollama's OpenAI compatibility endpoint also lists cloud aliases. Only allow local weights.
+async def _fetch(path: str, body: dict | None = None):
+    response = await (transport.post(native(path), json=body, timeout=5) if body
+                      else transport.get(native(path), timeout=5))
+    response.raise_for_status()
+    return response.json()
+
+
+async def installed(fresh: bool = False) -> list[str]:
+    """Chat models on this server. Cached briefly: every question checks this list."""
+    known = _cache.get('installed')
+    if known and not fresh and time.monotonic() - known[0] < 30:
+        return known[1]
     if ollama:
-        response = await transport.get(server.removesuffix('/v1') + '/api/tags', timeout=5)
-        response.raise_for_status()
-        names = [entry['name'] for entry in response.json()['models']
-                 if not entry.get('remote_model') and not entry.get('remote_host')]
+        # Ollama's OpenAI endpoint also lists cloud aliases and embedders. Only keep local chat weights.
+        names = [entry['name'] for entry in (await _fetch('/api/tags'))['models']
+                 if not entry.get('remote_model') and not entry.get('remote_host')
+                 and 'bert' not in (entry.get('details') or {}).get('family', '')]
     else:
-        models = await client.with_options(timeout=5).models.list()
-        names = [item.id for item in models.data]
-    return sorted({name for name in names if not name.lower().endswith((':cloud', '-cloud'))})
+        names = [item.id for item in (await client.with_options(timeout=5).models.list()).data]
+    names = sorted({name for name in names if not name.lower().endswith((':cloud', '-cloud'))})
+    _cache['installed'] = (time.monotonic(), names)
+    return names
+
+
+async def capabilities(model: str) -> set[str]:
+    """What a model can do, e.g. {'completion', 'vision', 'thinking'}. Fixed per tag, so kept."""
+    if not ollama:
+        return set()
+    if model not in _cache:
+        try:
+            _cache[model] = (0, set((await _fetch('/api/show', {'model': model})).get('capabilities') or []))
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return set()
+    return _cache[model][1]
+
+
+async def vision_model(chat_model: str) -> str | None:
+    """Prefer a model that is already loaded over a better one that would have to be swapped in."""
+    try:
+        names = await installed()
+    except (APIError, httpx.HTTPError, ValueError, KeyError):
+        return None
+    for name in (settings.local_vision_model, chat_model, *names):
+        if name in names and 'vision' in await capabilities(name):
+            return name
+    # Servers other than Ollama do not report capabilities: trust an explicit setting.
+    return settings.local_vision_model or None if not ollama else None
+
+
+async def preload(model: str) -> None:
+    """Load weights before the first question instead of during it."""
+    if not ollama or settings.pilot:
+        return
+    try:
+        if model in await installed():
+            await transport.post(native('/api/generate'), timeout=300,
+                                 json={'model': model, 'keep_alive': settings.model_keep_alive})
+    except (httpx.HTTPError, ValueError, KeyError):
+        log.info('Could not preload %s; it will load with the first question.', model)
+
+
+async def memory(model: str) -> dict:
+    """Whether the model is resident, and how much of it fits on the GPU."""
+    try:
+        for entry in (await _fetch('/api/ps'))['models'] if ollama else []:
+            if entry['name'] == model:
+                return {'loaded': True, 'gpu': round(100 * entry.get('size_vram', 0) / max(1, entry['size']))}
+    except (httpx.HTTPError, ValueError, KeyError):
+        pass
+    return {'loaded': False, 'gpu': None}
 
 
 async def status(model: str) -> dict:
     try:
-        names = await installed()
+        names = await installed(fresh=True)
         if model not in names and f'{model}:latest' in names:
             model += ':latest'
         state = 'connected' if model in names else 'missing'
@@ -76,14 +149,25 @@ async def status(model: str) -> dict:
         names.append(browser_model.NAME)
         return {'model':model, 'models':names, 'state':'connected' if model in names else 'missing',
                 'url':'Private pilot', 'downloads':{}, 'pilot':True}
-    available = {key: title for key, title in downloads.items() if key not in names}
-    return {'model': model, 'models': names, 'state': state, 'url': server,
-            'downloads': available if ollama and state != 'offline' else {}}
+    if state == 'offline':
+        return {'model': model, 'models': [], 'state': state, 'url': server, 'downloads': {}}
+    present = {*names, *(await _all_tags() if ollama else [])}
+    available = {key: title for key, title in downloads.items() if key not in present}
+    seeing = [name for name in names if 'vision' in await capabilities(name)]
+    return {'model': model, 'models': names, 'state': state, 'url': server, 'vision_models': seeing,
+            'vision': await vision_model(model), 'downloads': available if ollama else {}, **await memory(model)}
+
+
+async def _all_tags() -> list[str]:
+    try:
+        return [entry['name'] for entry in (await _fetch('/api/tags'))['models']]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
 
 
 async def install(model: str) -> AsyncIterator[dict]:
     """Ask local Ollama to install an approved tag. No document data is included."""
-    url = server.removesuffix('/v1') + '/api/pull'
+    url = native('/api/pull')
     try:
         async with transport.stream('POST', url, json={'model': model, 'stream': True}, timeout=120) as response:
             response.raise_for_status()
@@ -94,6 +178,7 @@ async def install(model: str) -> AsyncIterator[dict]:
                 if data.get('error'):
                     break
                 if data.get('status') == 'success':
+                    _cache.clear()
                     yield {'done': True}
                     return
                 if data.get('total'):
@@ -125,20 +210,31 @@ async def handle_errors(model: str):
         raise ModelError('Invalid or interrupted response from the local model server.') from exc
 
 
+async def _tuning(model: str) -> dict:
+    if not ollama:
+        return {}
+    extra = {'keep_alive': settings.model_keep_alive}
+    if 'thinking' in await capabilities(model):
+        # Hidden reasoning looks like a frozen chat, and the evidence is already in the prompt.
+        extra['reasoning_effort'] = 'none'
+    return {'extra_body': extra}
+
+
 async def complete(system: str, prompt: str, *, model: str, response_schema: dict | None = None) -> str:
     options = {}
     if response_schema:
         options['response_format'] = {
             'type': 'json_schema',
-            'json_schema': {'name': 'comparison', 'strict': True, 'schema': response_schema},
+            'json_schema': {'name': 'result', 'strict': True, 'schema': response_schema},
         }
     messages = [{'role': 'system', 'content': system}, {'role': 'user', 'content': prompt}]
     if settings.pilot and model == browser_model.NAME:
         return ''.join([part async for part in browser_model.generate(messages, response_schema)])
     async with handle_errors(model):
+        tuning = await _tuning(model)
         try:
             result = await client.chat.completions.create(
-                model=model, messages=messages, temperature=0.1, max_tokens=1200, **options,
+                model=model, messages=messages, temperature=0.1, max_tokens=1200, **options, **tuning,
             )
         except APIStatusError as exc:
             # Older inference servers may only support plain JSON mode.
@@ -146,7 +242,7 @@ async def complete(system: str, prompt: str, *, model: str, response_schema: dic
                 raise
             result = await client.chat.completions.create(
                 model=model, messages=messages, temperature=0.1, max_tokens=1200,
-                response_format={'type': 'json_object'},
+                response_format={'type': 'json_object'}, **tuning,
             )
         text = result.choices[0].message.content
         if not text or not text.strip():
@@ -161,7 +257,8 @@ async def stream(messages: list[dict], *, model: str) -> AsyncIterator[str]:
         return
     async with handle_errors(model):
         response = await client.chat.completions.create(model=model, messages=messages,
-                                                        temperature=0.2, max_tokens=1200, stream=True)
+                                                        temperature=0.2, max_tokens=900, stream=True,
+                                                        **await _tuning(model))
         async with response:
             async for chunk in response:
                 if chunk.choices and (text := chunk.choices[0].delta.content):

@@ -65,7 +65,7 @@ docker compose ps
   Or use the host helper (uses `OLLAMA_URL`, defaults to `http://127.0.0.1:11434`):
 
   ```sh
-  python scripts/pull_models.py llama3.2:3b qwen3:4b nemotron-3-nano:4b
+  python scripts/pull_models.py qwen3-vl:4b-instruct
   ```
 
   Any Ollama tag works. Custom local builds such as `nls-nemotron:4b` can be imported into the container with `ollama create` if you have their Modelfile/weights; don't commit weights.
@@ -100,7 +100,7 @@ No containers: the frontend and backend are deployed separately.
 
 - **Backend — Render blueprint (native Python, no Docker).** Dashboard → **New → Blueprint**, select branch `lightflow-2.0`. [`render.yaml`](render.yaml) installs `backend/requirements.txt`, pre-caches embeddings, and starts one Uvicorn worker; health check is `/api/config`. Fill the prompted variables (`APP_ORIGIN` = the frontend's `*.static.hf.space` origin, `ALLOWED_HOSTS` = the backend's own `*.onrender.com` hostname, plus the Supabase values from §1–2). Hugging Face Gradio/Docker Spaces return 402 on free accounts (verified), so HF hosts only the static frontend.
 - **Supabase:** create the project, run `supabase/setup.sql`, and set **Authentication → URL Configuration** Site/Redirect URL to the frontend origin above.
-- Render's free web service has 512 MB RAM. If the worker is OOM-killed during embedding/OCR, upgrade the instance or move the same start command to another host (Koyeb/Fly); nothing else changes.
+- Render's free web service has 512 MB RAM. If the worker is OOM-killed during embedding, upgrade the instance or move the same start command to another host (Koyeb/Fly); nothing else changes.
 
 ## 5. Browser-local inference (optional, no GPU server)
 
@@ -114,18 +114,18 @@ After sign-in, choose **Browser · Qwen 2.5 1.5B**:
 ## 6. Isolation, quotas and privacy
 
 - **Authentication:** every `/api/*` route except `/api/config` verifies the Supabase JWT server-side, requires a confirmed email in `PILOT_EMAILS`, and extracts a UUID. Native PDF/figure downloads use a short-lived `HttpOnly`, `SameSite=Strict`, `/api/`-scoped cookie set after a bearer-authenticated `POST /api/session`; writes always require the bearer header.
-- **Per-user storage:** the first authenticated request lazily creates a Postgres schema `review_<user-uuid-hex>` and tables for papers, chats, pins, comparison cells, drafts and daily usage. Each transaction sets `LOCAL search_path` to that schema, so cross-user queries are structurally scoped. PDFs live at `<user-id>/<paper-id>.pdf` in the private Supabase bucket with owner-only RLS.
-- **Vectors:** one `chunks` table per user schema (created with `extensions.vector(384)`) stores text and figure embeddings from Chroma's local MiniLM ONNX function. Search and deletion filter by `paper_id` and only see the caller's schema.
-- **Quotas:** `DAILY_GENERATIONS` limits quota-bearing `POST` calls per user per UTC day (chat, table extraction and draft generation). Existing chat history and notes can still be read.
+- **Per-user storage:** the first authenticated request lazily creates a Postgres schema `review_<user-uuid-hex>` and tables for papers, chats, pins, drafts and daily usage. Each transaction sets `LOCAL search_path` to that schema, so cross-user queries are structurally scoped. PDFs live at `<user-id>/<paper-id>.pdf` in the private Supabase bucket with owner-only RLS.
+- **Vectors:** one `chunks` table per user schema (created with `extensions.vector(384)`) stores text and caption embeddings from the local MiniLM ONNX model. Search and deletion filter by `paper_id` and only see the caller's schema.
+- **Quotas:** `DAILY_GENERATIONS` limits quota-bearing `POST` calls per user per UTC day (chat and draft generation). Existing chat history and notes can still be read.
 - **Single worker:** the current pilot is designed for one Uvicorn worker. Quota provisioning uses process-local locks and browser WebSocket channels live in memory. Do not scale to multiple workers without moving those to shared state.
-- **What is stored:** uploaded PDFs in private object storage; extracted metadata, chat transcripts, pins, comparison cells, saved drafts and usage counters in the user's Postgres schema; WebLLM weights only in the user's browser. The operator can access server data, and the server sees prompts for both hosted and browser models. There is no end-to-end encryption.
-- **PDF pipeline:** parsing and rapid OCR happen in temporary files inside the web container's request lifecycle and are deleted after the response. Hosted paper uploads are capped at 50 MB (`storage` bucket limit) and 500 pages.
+- **What is stored:** uploaded PDFs in private object storage; extracted metadata, chat transcripts, pins, saved drafts and usage counters in the user's Postgres schema; WebLLM weights only in the user's browser. The operator can access server data, and the server sees prompts for both hosted and browser models. There is no end-to-end encryption.
+- **PDF pipeline:** parsing and indexing happen after the upload response, in temporary files inside the web container, and those files are deleted afterwards. Hosted paper uploads are capped at 50 MB (`storage` bucket limit) and 500 pages.
 
 ## 7. Local verification
 
 ```sh
 # local regression (uses SQLite + Chroma)
-python -m unittest backend.tests.test_workflow
+python -m unittest backend.tests.test_services backend.tests.test_workflow
 
 # hosted request-boundary and auth tests (external services mocked)
 python -m unittest backend.tests.test_pilot
@@ -139,6 +139,6 @@ The pilot tests cover fail-closed configuration, bearer/cookie separation, tempo
 - [ ] Sign in with an allowlisted email and complete model onboarding.
 - [ ] Upload a PDF, confirm the object appears in Storage under `<user-id>/`, and ask a question with citations.
 - [ ] Confirm a second invited user has an empty library and cannot read the first user's objects (RLS) or rows.
-- [ ] Generate a comparison row and a draft, then reload and verify the saved draft.
+- [ ] Generate a draft, then reload and verify the saved draft.
 - [ ] Exceed `DAILY_GENERATIONS` and confirm a 429 response.
 - [ ] Switch to the browser model in a WebGPU browser and confirm `/inference` connects and streams.

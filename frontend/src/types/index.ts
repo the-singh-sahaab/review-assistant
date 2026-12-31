@@ -1,4 +1,5 @@
-export type View = 'Chat' | 'Timeline' | 'Comparison Table' | 'Draft Studio'
+/** 'library', 'timeline', or a paper id. */
+export type Thread = string
 export interface Metadata {
   title: string
   author: string
@@ -8,7 +9,18 @@ export interface Paper extends Metadata {
   id: string
   pages: number
   created: string
-  indexed_at: string | null
+  filename: string | null
+  status: 'queued' | 'figures' | 'ready' | 'failed'
+  index_error: string | null
+  /** Text is indexed, so the paper can be chatted with even if its figures failed. */
+  searchable: boolean
+}
+export interface Progress {
+  total: number
+  searchable: number
+  ready: number
+  failed: number
+  active: { title: string; stage: 'text' | 'figures' }[]
 }
 export interface Note {
   content: string
@@ -26,17 +38,19 @@ export interface Health {
   state: 'connected' | 'offline' | 'missing'
   url: string
   embeddings: boolean
-}
-export interface Grid {
-  columns: { id: number; name: string }[]
-  values: Record<string, Record<number, string>>
+  images?: boolean
+  vision?: string | null
+  vision_models?: string[]
+  loaded?: boolean
+  /** Percentage of the model held in GPU memory; null while unloaded. */
+  gpu?: number | null
 }
 export interface Source {
   paper_id: string
   page: number
   label: string
 }
-export type Mode = 'auto' | 'figure' | 'diagram'
+export type Mode = 'auto' | 'figure' | 'diagram' | 'explain'
 export interface Figure {
   paper_id: string
   index: number
@@ -48,14 +62,23 @@ export interface Figure {
 export interface DiagramLink {
   start: string
   end: string
+  label: string
   quote: string
-  citation: string
+  /** Null when the step was inferred instead of quoted from a paper. */
+  citation: string | null
 }
 export type Visual =
   | { kind: 'figures'; items: Figure[] }
-  | { kind: 'diagram'; links: DiagramLink[] }
+  | { kind: 'diagram'; title: string; links: DiagramLink[] }
   | { kind: 'missing' }
+export interface Stats {
+  search_ms: number
+  first_token_ms: number
+  total_ms: number
+  model: string
+}
 export interface Message {
+  stats?: Stats
   visual?: Visual
   status?: string
   role: 'user' | 'assistant'
@@ -64,6 +87,7 @@ export interface Message {
   error?: string
 }
 export interface ChatEvent {
+  stats?: Stats
   visual?: Visual
   status?: string
   token?: string

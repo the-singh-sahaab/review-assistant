@@ -101,37 +101,37 @@ export default function Account() {
 
   if(local) return <App/>
   if(profile && !models) return <App profile={profile}/>
-  return <main className="min-h-screen grid place-items-center p-5">
-    <div className="surface w-full max-w-lg p-7 space-y-5">
-      <img src="/book.svg" width={90} alt=""/>
-      <h1 className="text-3xl font-semibold">{models ? 'Choose your model' : 'LitFlow · Private pilot'}</h1>
+  return <main className="min-h-screen grid place-items-center p-6">
+    <div className="w-full max-w-md space-y-6 rounded-lg glass-float p-8">
+      <img src="/mark.svg" width={40} alt=""/>
+      <h1 className="text-title font-semibold">{models ? 'Choose your model' : 'Sign in to LitFlow'}</h1>
       {models ? <>
         <p>PDFs, the search index, saved conversations and drafts are stored in your online workspace. Hosted models run on our server.</p>
-        <p className="text-muted">Browser mode runs generation on this device using WebGPU. It downloads about 1 GB once, subject to browser cache eviction. Prompts and outputs still pass through the workspace server.</p>
-        {models.map(m => <button key={m} className="secondary w-full" disabled={busy} onClick={()=>choose(m)}>
+        <p className="text-dim">Browser mode runs generation on this device using WebGPU. It downloads about 1 GB once, subject to browser cache eviction. Prompts and outputs still pass through the workspace server.</p>
+        {models.map(m => <button key={m} className="btn w-full" disabled={busy} onClick={()=>choose(m)}>
           {m===browserName ? m : `Hosted · ${m}`}
         </button>)}
-        <button className="link" onClick={profile?.logout}>Sign out</button>
+        <button className="text-btn" onClick={profile?.logout}>Sign out</button>
       </> : auth && <>
-        <p className="text-muted">Use your invited email address to access your research workspace.</p>
-        <form className="space-y-3" onSubmit={async e=>{
+        <p className="text-dim">Use your invited email address to access your research workspace.</p>
+        <form className="space-y-4" onSubmit={async e=>{
           e.preventDefault()
           const result = await auth.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin}})
           setNotice(result.error?.message || 'Check your email for a sign-in link.')
         }}>
-          <input required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
-          <input type="password" placeholder="Password (only if you set one)" aria-label="Password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>
-          <button className="primary w-full">Email me a sign-in link</button>
-          <button type="button" className="secondary w-full" onClick={async()=>{
+          <input className="field" required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
+          <input className="field" type="password" placeholder="Password (only if you set one)" aria-label="Password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>
+          <button className="btn btn-main w-full">Email me a sign-in link</button>
+          <button type="button" className="btn w-full" onClick={async()=>{
             if(!password) return setNotice('Type your password above, or use the email link instead.')
             const result = await auth.auth.signInWithPassword({email,password})
             if(result.error) setNotice(result.error.message + ' — if you have no password yet, create one in Supabase under Authentication → Users.')
           }}>Sign in with password</button>
         </form>
 {/* Google button removed: the Supabase Google provider is disabled, so it lands on a JSON error page. Re-add once the provider is enabled. */}
-        {notice && <button className="link" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
+        {notice && <button className="text-btn" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
       </>}
-      <p role="status" className="text-accent flex items-center gap-2">{notice && (notice.includes('Connecting') || notice.includes('waking')) && <LoaderCircle className="animate-spin shrink-0" size={16}/>}{notice}</p>
+      <p role="status" className="text-dim flex items-center gap-2">{notice && (notice.includes('Connecting') || notice.includes('waking')) && <LoaderCircle className="animate-spin shrink-0" size={16}/>}{notice}</p>
     </div>
   </main>
 }
