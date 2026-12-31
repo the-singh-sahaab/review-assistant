@@ -6,7 +6,7 @@ import Dialog from './Dialog'
 
 async function toPng(url: string) {
   const image = new Image()
-  image.crossOrigin = 'use-credentials'
+  image.crossOrigin = demo ? 'anonymous' : 'use-credentials'
   image.src = url
   await image.decode()
   const canvas = document.createElement('canvas')

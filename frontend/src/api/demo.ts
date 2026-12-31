@@ -1,4 +1,5 @@
 import type { ChatEvent, Message, Note, Paper, Pin, Thread } from '../types'
+import { openFilesFromMemory } from './demoFiles'
 import type { Api, Ask } from './index'
 
 /** The recording made by backend/build_demo.py. */
@@ -25,6 +26,7 @@ export async function loadRecording() {
   const response = await fetch(`${FILES}/data.json`)
   if (!response.ok) throw new Error('The demo could not be loaded.')
   recording = await response.json()
+  openFilesFromMemory(FILES)
 }
 
 const same = (a: Ask, b: Ask) => a.mode === 'explain' || b.mode === 'explain'
