@@ -2,6 +2,8 @@
 
 A literature review workspace that runs on your own computer.
 
+**[Open the live app](https://shubhamsingh02-litflow-web.static.hf.space)** (sign-in is by invitation; to try it without an account, follow the [Quickstart](#quickstart))
+
 ## The problem
 
 Reviewing a field means holding dozens of PDFs in your head: which paper said what, which figure showed it, and how the ideas changed over the years. General chatbots lose track of sources, and uploading unpublished work to a cloud service is often not allowed. LitFlow indexes your PDFs locally, answers with citations that open the exact page, and keeps your notes and draft next to the evidence.
