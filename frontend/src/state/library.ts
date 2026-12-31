@@ -1,11 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../api'
+import { accessToken, api, OFFLINE } from '../api'
 import type { Paper, Pin, Progress, Report } from '../types'
 
-const PARALLEL_UPLOADS = 4
+// A free server holds each arriving file in 512 MB of memory.
+const parallel = () => (accessToken ? 2 : 4)
 const MAX_BYTES = 50 * 1024 * 1024
 
 export const unfinished = (p?: Progress) => !!p && p.ready + p.failed < p.total
+
+/** Retry through short outages: a free server may be restarting. Returns false for a duplicate. */
+async function uploadOne(file: File): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await api.upload(file)
+      return true
+    } catch (error) {
+      const { cause } = error as Error
+      // After a dropped connection, "already in your library" means the first try did arrive.
+      if (cause === 409) return attempt > 1
+      if (cause !== OFFLINE || attempt === 3) throw error
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000))
+    }
+  }
+}
 
 export function useLibrary(report: Report) {
   const [papers, setPapers] = useState<Paper[]>([])
@@ -24,10 +41,9 @@ export function useLibrary(report: Report) {
       setPapers(list)
       setProgress(state)
       seen.current = `${state.total}/${state.searchable}/${state.ready}/${state.failed}`
+      setLoaded(true)
     } catch (error) {
       report(error)
-    } finally {
-      setLoaded(true)
     }
   }, [report])
 
@@ -64,15 +80,14 @@ export function useLibrary(report: Report) {
       for (let file = queue.shift(); file; file = queue.shift()) {
         try {
           if (file.size > MAX_BYTES) throw new Error('Larger than 50 MB.')
-          await api.upload(file)
+          if (!(await uploadOne(file))) duplicates++
         } catch (error) {
-          if ((error as Error).cause === 409) duplicates++
-          else failures.push(`${file.name}: ${(error as Error).message}`)
+          failures.push(`${file.name}: ${(error as Error).message}`)
         }
         setUploading({ done: ++done, total: files.length })
       }
     }
-    await Promise.all(Array.from({ length: PARALLEL_UPLOADS }, worker))
+    await Promise.all(Array.from({ length: parallel() }, worker))
     setUploading(undefined)
     if (duplicates) setNotice(`${duplicates} ${duplicates === 1 ? 'file was' : 'files were'} already in your library.`)
     if (failures.length) {
@@ -82,5 +97,27 @@ export function useLibrary(report: Report) {
     await refresh()
   }
 
-  return { papers, pins, progress, uploading, loaded, notice, setNotice, refresh, refreshPins, upload }
+  /** Delete papers and return the ids that are gone. */
+  async function remove(ids: string[]): Promise<string[]> {
+    const queue = [...ids]
+    const gone: string[] = []
+    let failure: unknown
+    async function worker() {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        try {
+          await api.remove(id)
+          gone.push(id)
+        } catch (error) {
+          if ((error as Error).cause === 404) gone.push(id)
+          else failure = error
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: parallel() }, worker))
+    if (failure) report(`${ids.length - gone.length} of ${ids.length} papers were not deleted. ${(failure as Error).message}`)
+    await Promise.all([refresh(), refreshPins()])
+    return gone
+  }
+
+  return { remove, papers, pins, progress, uploading, loaded, notice, setNotice, refresh, refreshPins, upload }
 }

@@ -1,6 +1,7 @@
 import { Download } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { accessToken, api } from '../api'
+import { modelReady } from '../api/browserModel'
 import type { Report } from '../types'
 import Prose from './Prose'
 
@@ -71,6 +72,8 @@ export default function DraftStudio({
     setProgress('Starting')
     let text = ''
     try {
+      await modelReady(request.current.signal, setProgress)
+      setProgress('Starting')
       await api.draft(focus, request.current.signal, (event) => {
         if (event.total) setProgress(`Writing, ${event.progress} of ${event.total} papers covered`)
         if (event.text) setDraft((text += event.text))

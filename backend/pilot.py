@@ -98,9 +98,29 @@ class WorkspaceMiddleware:
                     logging.exception('Workspace provisioning failed')
                     return await JSONResponse({'detail': 'Workspace storage is unavailable.'}, status_code=503)(
                         scope, receive, send)
-                await self.app(scope, receive, send)
+                await self._answer(scope, receive, send)
             finally:
                 identity.reset(context)
+
+    async def _answer(self, scope, receive, send):
+        """Turn a crash into a readable reply.
+
+        Starlette's own 500 is sent outside the CORS layer, so a page on another domain cannot
+        read it and reports the whole server as unreachable.
+        """
+        started = False
+
+        async def watch(message):
+            nonlocal started
+            started = started or message['type'] == 'http.response.start'
+            await send(message)
+        try:
+            await self.app(scope, receive, watch)
+        except Exception:
+            logging.exception('Request failed: %s %s', scope['method'], scope['path'])
+            if not started:
+                await JSONResponse({'detail': 'Something went wrong on the server. Please try again later.'},
+                                   status_code=500)(scope, receive, send)
 
 
 def storage(method: str, paper_id: str, data: bytes | None = None) -> bytes:

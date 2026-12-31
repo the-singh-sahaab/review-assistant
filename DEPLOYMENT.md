@@ -84,7 +84,7 @@ Hugging Face rejected free Docker Space creation for this account (`PaymentRequi
    - `OLLAMA_SERVICE_URL=https://models.internal.example/v1` (must end in `/v1` and be reachable from the web container)
    - Leave `CONTAINER_OLLAMA` unset/false.
    - Let the platform inject `PORT`; the Dockerfile listens on `${PORT:-8080}`. Health check is `GET /api/config`.
-3. **No Ollama yet?** Users can still choose the browser model; the onboarding screen shows installed hosted models and the browser option. `LOCAL_LLM_MODEL` is only the initial default probe.
+3. **No Ollama yet?** Users go straight to the chat, and the browser model downloads in the background (about 1 GB, first visit only). `LOCAL_LLM_MODEL` is only the initial default probe.
 
 Free PaaS tiers often sleep or cap RAM; for reliable shared inference, use a VPS or an always-on free-tier VM capable of running Docker Compose. Any hosting decision that requires payment should be made explicitly before deploying.
 
@@ -103,16 +103,24 @@ No containers: the frontend and backend are deployed separately.
 
 - **Backend — Render blueprint (native Python, no Docker).** Dashboard → **New → Blueprint**, select branch `lightflow-2.0`. [`render.yaml`](render.yaml) installs `backend/requirements.txt`, pre-caches embeddings, and starts one Uvicorn worker; health check is `/api/config`. Fill the prompted variables (`APP_ORIGIN` = the frontend's `*.static.hf.space` origin, `ALLOWED_HOSTS` = the backend's own `*.onrender.com` hostname, plus the Supabase values from §1–2). Hugging Face Gradio/Docker Spaces return 402 on free accounts (verified), so HF hosts only the static frontend.
 - **Supabase:** create the project, run `supabase/setup.sql`, and set **Authentication → URL Configuration** Site/Redirect URL to the frontend origin above.
-- Render's free web service has 512 MB RAM. If the worker is OOM-killed during embedding, upgrade the instance or move the same start command to another host (Koyeb/Fly); nothing else changes.
+- Render's free web service has 512 MB RAM. Hosted indexing therefore handles one paper at a time, one passage at a time, and frees PDF memory between papers. Under a 512 MB limit, 22 papers uploaded together peaked below 300 MB of application memory; the previous version was killed partway through.
+
+### When the page says "Can't reach the backend"
+
+The Hugging Face Space only serves the page. Check the other two services in this order:
+
+1. Open `https://<service>.onrender.com/api/config`. A sleeping server takes up to a minute to answer. `"ready":true` means it is running and configured.
+2. In Render, open the service, then **Events**. "Ran out of memory" or "Deploy failed" names the cause; **Logs** has the detail. **Manual Deploy > Restart service** is safe: papers and chats are in Supabase.
+3. In Supabase, check that the project is not **Paused**. Free projects pause after about a week without use; **Restore** brings the data back.
 
 ## 5. Browser-local inference (optional, no GPU server)
 
-After sign-in, choose **Browser · Qwen 2.5 1.5B**:
+With no hosted model attached, LitFlow selects **Browser · Qwen 2.5 1.5B** and downloads it after sign-in:
 
-- Requires a WebGPU-capable browser (current Chrome/Edge or equivalent) and a one-time ~1 GB model download from Hugging Face (`Qwen2.5-1.5B-Instruct-q4f16_1-MLC` via `@mlc-ai/web-llm`).
+- Requires a WebGPU-capable browser (current Chrome/Edge or equivalent) and a one-time ~1 GB model download from Hugging Face (`Qwen2.5-1.5B-Instruct-q4f16_1-MLC`, or `q4f32_1` on older graphics chips, via `@mlc-ai/web-llm`).
 - Model weights are cached by the browser (the app requests persistent storage). Clearing browser data or cache eviction causes a re-download; no weight is stored on the server.
 - Generation runs on the user's GPU. The page connects to `/inference` over WebSocket, authenticated with the Supabase token; prompts and generated tokens are relayed through the FastAPI worker to the requesting tab only. It is not end-to-end encrypted from the server operator.
-- If the browser lacks WebGPU or the tab disconnects, pick a hosted model or reconnect from Settings. Browser generation is serialized per tab.
+- If the browser lacks WebGPU or the tab disconnects, pick a hosted model or press **Try again** in Settings; a dropped connection is reopened by the next question. Browser generation is serialized per tab.
 
 ## 6. Isolation, quotas and privacy
 
@@ -139,7 +147,7 @@ npm --prefix frontend run build
 
 The pilot tests cover fail-closed configuration, bearer/cookie separation, temporary-workspace cleanup, quota gating, storage-outage responses and the email allowlist. They do not replace a smoke test against a real Supabase project and Postgres; run this checklist after configuring the project:
 
-- [ ] Sign in with an allowlisted email and complete model onboarding.
+- [ ] Sign in with an allowlisted email. The chat opens at once and the status bar shows the model download. Reloading stays in the chat.
 - [ ] Upload a PDF, confirm the object appears in Storage under `<user-id>/`, and ask a question with citations.
 - [ ] Confirm a second invited user has an empty library and cannot read the first user's objects (RLS) or rows.
 - [ ] Generate a draft, then reload and verify the saved draft.

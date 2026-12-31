@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { api, type Ask } from '../api'
+import { modelReady } from '../api/browserModel'
 import type { Message, Thread } from '../types'
 
 export interface Conversation {
@@ -32,6 +33,11 @@ export async function load(thread: Thread) {
   }
 }
 
+/** After an outage, load again whatever could not be loaded during it. */
+export function reloadFailed() {
+  for (const [thread, { error }] of threads) if (error) void load(thread)
+}
+
 export async function send(thread: Thread, ask: Ask) {
   const current = threads.get(thread) ?? EMPTY
   if (current.busy || current.loading) return
@@ -46,6 +52,13 @@ export async function send(thread: Thread, ask: Ask) {
   }
   update(thread, { busy: true, messages: [...before, reply] })
   try {
+    // Finding figures needs no language model, so it works before the download has finished.
+    if (ask.mode !== 'figure') {
+      await modelReady(controller.signal, (status) => {
+        reply = { ...reply, status }
+        show()
+      })
+    }
     await api.chat(thread, ask, controller.signal, ({ token, ...rest }) => {
       reply = { ...reply, ...rest, content: reply.content + (token ?? '') }
       // Tokens can arrive faster than the screen refreshes; draw once per frame.

@@ -1,137 +1,178 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
 // Static (not dynamic) import: on Hugging Face Spaces the bundle is served from a
 // CDN whose unsigned sibling-chunk URLs refuse dynamic imports. See DEPLOYMENT.md.
 import { createClient } from '@supabase/supabase-js'
 import { API_BASE, api, authorize } from '../api'
-import { browserName, connectBrowser } from '../api/browserModel'
-import { LoaderCircle } from 'lucide-react'
 import App from '../App'
 
-export type Profile = { name:string; email:string; logout():Promise<void>; edit():Promise<void> }
+export type Profile = { name: string; email: string; logout(): Promise<void>; edit(): Promise<void> }
 
+interface Config {
+  pilot: boolean
+  ready?: boolean
+  url?: string
+  key?: string
+}
+const CONFIG = 'litflow-config'
+
+/** Public sign-in settings from the last visit, so a reload never waits for a sleeping server. */
+function remembered(): Config | undefined {
+  try {
+    const config: Config = JSON.parse(localStorage.getItem(CONFIG) ?? '')
+    return config.pilot && config.ready && config.url && config.key ? config : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function fetchConfig(waiting: (notice: string) => void): Promise<Config> {
+  const slow = setTimeout(() => waiting('Waking the server. This can take up to a minute.'), 3000)
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const response = await fetch(API_BASE + '/api/config', { signal: AbortSignal.timeout(60000) })
+        const config: Config = await response.json()
+        if (config.pilot) localStorage.setItem(CONFIG, JSON.stringify(config))
+        return config
+      } catch (error) {
+        if (attempt === 3) throw error
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+      }
+    }
+  } finally {
+    clearTimeout(slow)
+  }
+}
+
+/** Decide between the local app, the sign-in form and a signed-in workspace. */
 export default function Account() {
-  const [local,setLocal] = useState(false)
-  const [auth,setAuth] = useState<SupabaseClient>()
-  const [profile,setProfile] = useState<Profile>()
-  const [email,setEmail] = useState('')
-  const [password,setPassword] = useState('')
-  const [notice,setNotice] = useState('Connecting to the server… the first wake-up can take a minute')
-  const [models,setModels] = useState<string[]>()
-  const [busy,setBusy] = useState(false)
+  const [view, setView] = useState<'starting' | 'local' | 'signin' | 'app'>('starting')
+  const [client, setClient] = useState<SupabaseClient>()
+  const [profile, setProfile] = useState<Profile>()
+  const [notice, setNotice] = useState('')
+  const [stuck, setStuck] = useState(false)
+  const user = useRef('')
+
   useEffect(() => {
-    let dispose: (()=>void) | undefined
-    let stage = 'server config'
-    async function init() {
-      // Free servers sleep when idle; retry a few times so wake-up is invisible.
-      let config: any
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 60000)
-        try {
-          config = await (await fetch(API_BASE + '/api/config', {signal: controller.signal})).json()
-          break
-        } catch (e) {
-          if (attempt === 3) throw e
-          setNotice(`Connecting to the server… waking it up (attempt ${attempt + 1} of 3)`)
-          await new Promise(resolve => setTimeout(resolve, 3000))
-        } finally {
-          clearTimeout(timer)
-        }
-      }
-      if (!config.pilot) return setLocal(true)
-      if (!config.ready) return setNotice('The private pilot is awaiting server configuration.')
-      stage = 'sign-in setup'
-      const client = createClient(config.url,config.key)
-      setAuth(client)
-      setNotice('')
-      let active = ''
-      async function sessionChanged(session:Session|null) {
-        if(!session) {
-          if(active) location.reload()
-          return
-        }
-        const {user,access_token} = session
-        if(active && active !== user.id) return location.reload()
-        authorize(access_token)
-        const first = !active
-        active = user.id
-        try {
-          await api.session()
-          if(!first) return
-          const status = await api.health()
-          const name = user.user_metadata.display_name || user.user_metadata.full_name || user.email
-          const logout = async () => {
-            await api.logout().catch(()=>undefined)
-            await client.auth.signOut({scope:'local'})
-            location.reload()
-          }
-          const edit = async () => {
-            const display_name = prompt('Display name', name)?.trim().slice(0,60)
-            if(!display_name) return
-            const result = await client.auth.updateUser({data:{display_name}})
-            if(result.error) return alert(result.error.message)
-            setProfile(p => p && {...p,name:display_name})
-          }
-          if(!user.user_metadata.onboarded || status.model === browserName || status.state === 'missing')
-            setModels(status.models)
-          setNotice('')
-          setProfile({name,email:user.email!,logout,edit})
-        } catch(e) {
-          setNotice((e as Error).message)
-        }
-      }
-      const {data} = client.auth.onAuthStateChange((_event, session) => {void sessionChanged(session)})
+    let dispose: (() => void) | undefined
+
+    function listen(config: Config) {
+      const auth = createClient(config.url!, config.key!)
+      setClient(auth)
+      const { data } = auth.auth.onAuthStateChange((_event, session) => {
+        // Supabase holds a lock during this callback, so anything that calls it back must wait.
+        setTimeout(() => signedIn(auth, session))
+      })
       dispose = () => data.subscription.unsubscribe()
     }
-    init().catch((e)=>{console.error('[litflow] startup failed during', stage, e); setNotice('Could not reach the server yet (' + stage + ': ' + String((e as Error)?.message || e).slice(0,90) + '). The free server may be waking up — wait a minute and reload the page.')})
+
+    function signedIn(auth: SupabaseClient, session: Session | null) {
+      if (!session) {
+        if (user.current) location.reload()
+        else setView('signin')
+        return
+      }
+      if (user.current && user.current !== session.user.id) return location.reload()
+      authorize(session.access_token)
+      if (!user.current) {
+        user.current = session.user.id
+        const { display_name, full_name } = session.user.user_metadata
+        const name = display_name || full_name || session.user.email
+        setProfile({
+          name,
+          email: session.user.email!,
+          async logout() {
+            await api.logout().catch(() => undefined)
+            await auth.auth.signOut({ scope: 'local' })
+            location.reload()
+          },
+          async edit() {
+            const chosen = prompt('Display name', name)?.trim().slice(0, 60)
+            if (!chosen) return
+            const result = await auth.auth.updateUser({ data: { display_name: chosen } })
+            if (result.error) return alert(result.error.message)
+            setProfile((p) => p && { ...p, name: chosen })
+          },
+        })
+        // Open the workspace at once. The server still checks every request it receives.
+        setView('app')
+      }
+      // Gives PDF and image links a cookie. Only a refusal matters here; the app reports outages.
+      api.session().catch((error: Error) => {
+        if (error.cause !== 401 && error.cause !== 403) return
+        user.current = ''
+        setProfile(undefined)
+        setNotice(error.message)
+        setView('signin')
+      })
+    }
+
+    const known = remembered()
+    if (known) listen(known)
+    fetchConfig(known ? () => undefined : setNotice).then((config) => {
+      if (known) {
+        if (config.url !== known.url || config.key !== known.key) location.reload()
+      } else if (!config.pilot) setView('local')
+      else if (!config.ready) setNotice('LitFlow is not fully set up on the server yet.')
+      else {
+        setNotice('')
+        listen(config)
+      }
+    }).catch(() => {
+      if (known) return
+      setStuck(true)
+      setNotice("Can't reach the backend. Please try again later.")
+    })
     return () => dispose?.()
-  },[])
+  }, [])
 
-  async function choose(model:string) {
-    setBusy(true)
-    try {
-      if(model === browserName) await connectBrowser(setNotice)
-      await api.selectModel(model)
-      await auth!.auth.updateUser({data:{onboarded:true}})
-      setModels(undefined)
-    } catch(e) {setNotice((e as Error).message)}
-    finally {setBusy(false)}
+  if (view === 'local') return <App />
+  if (view === 'app') return <App profile={profile} />
+  if (view === 'signin') return <SignIn client={client!} notice={notice} />
+  return (
+    <main className="grid min-h-screen place-items-center p-6 text-center text-dim">
+      <div className="space-y-4">
+        {!stuck && <div className="boot-spin mx-auto" />}
+        <p className="text-lead text-ink">{stuck ? 'LitFlow could not open' : 'Opening LitFlow'}</p>
+        <p role="status" className="min-h-6">{notice}</p>
+        {stuck && <button className="btn" onClick={() => location.reload()}>Try again</button>}
+      </div>
+    </main>
+  )
+}
+
+function SignIn({ client, notice: initial }: { client: SupabaseClient; notice: string }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [notice, setNotice] = useState(initial)
+  async function sendLink() {
+    const { error } = await client.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } })
+    setNotice(error?.message || 'Check your email for a sign-in link.')
   }
-
-  if(local) return <App/>
-  if(profile && !models) return <App profile={profile}/>
-  return <main className="min-h-screen grid place-items-center p-6">
-    <div className="w-full max-w-md space-y-6 rounded-lg glass-float p-8">
-      <img src="/mark.svg" width={40} alt=""/>
-      <h1 className="text-title font-semibold">{models ? 'Choose your model' : 'Sign in to LitFlow'}</h1>
-      {models ? <>
-        <p>PDFs, the search index, saved conversations and drafts are stored in your online workspace. Hosted models run on our server.</p>
-        <p className="text-dim">Browser mode runs generation on this device using WebGPU. It downloads about 1 GB once, subject to browser cache eviction. Prompts and outputs still pass through the workspace server.</p>
-        {models.map(m => <button key={m} className="btn w-full" disabled={busy} onClick={()=>choose(m)}>
-          {m===browserName ? m : `Hosted · ${m}`}
-        </button>)}
-        <button className="text-btn" onClick={profile?.logout}>Sign out</button>
-      </> : auth && <>
-        <p className="text-dim">Use your invited email address to access your research workspace.</p>
-        <form className="space-y-4" onSubmit={async e=>{
+  async function usePassword() {
+    if (!password) return setNotice('Type your password above, or use the email link instead.')
+    const { error } = await client.auth.signInWithPassword({ email, password })
+    if (error) setNotice(error.message)
+  }
+  return (
+    <main className="grid min-h-screen place-items-center p-6">
+      <div className="glass-float w-full max-w-md space-y-6 rounded-lg p-8">
+        <img src="/mark.svg" width={40} alt="" />
+        <div className="space-y-2">
+          <h1 className="text-title font-semibold">Sign in to LitFlow</h1>
+          <p className="text-dim">Use your invited email address to open your research workspace.</p>
+        </div>
+        <form className="space-y-4" onSubmit={(e) => {
           e.preventDefault()
-          const result = await auth.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin}})
-          setNotice(result.error?.message || 'Check your email for a sign-in link.')
+          void (password ? usePassword() : sendLink())
         }}>
-          <input className="field" required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={e=>setEmail(e.target.value)}/>
-          <input className="field" type="password" placeholder="Password (only if you set one)" aria-label="Password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/>
-          <button className="btn btn-main w-full">Email me a sign-in link</button>
-          <button type="button" className="btn w-full" onClick={async()=>{
-            if(!password) return setNotice('Type your password above, or use the email link instead.')
-            const result = await auth.auth.signInWithPassword({email,password})
-            if(result.error) setNotice(result.error.message + ' — if you have no password yet, create one in Supabase under Authentication → Users.')
-          }}>Sign in with password</button>
+          <input className="field" required type="email" placeholder="Email address" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input className="field" type="password" placeholder="Password (only if you set one)" aria-label="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <button className="btn btn-main w-full">{password ? 'Sign in with password' : 'Email me a sign-in link'}</button>
         </form>
-{/* Google button removed: the Supabase Google provider is disabled, so it lands on a JSON error page. Re-add once the provider is enabled. */}
-        {notice && <button className="text-btn" onClick={async()=>{await auth.auth.signOut({scope:'local'});location.reload()}}>Reset sign-in</button>}
-      </>}
-      <p role="status" className="text-dim flex items-center gap-2">{notice && (notice.includes('Connecting') || notice.includes('waking')) && <LoaderCircle className="animate-spin shrink-0" size={16}/>}{notice}</p>
-    </div>
-  </main>
+        {notice && <p role="status" className="text-dim">{notice}</p>}
+      </div>
+    </main>
+  )
 }

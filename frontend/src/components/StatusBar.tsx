@@ -1,11 +1,18 @@
 import type { Health, Paper, Progress } from '../types'
+import { browserName, useBrowserModel, type BrowserModel } from '../api/browserModel'
 import { unfinished } from '../state/library'
 
-function modelState(health: Health | undefined, checked: boolean, switching: boolean) {
+function modelState(health: Health | undefined, checked: boolean, switching: boolean, browser: BrowserModel) {
   if (switching) return { text: 'Switching model', dot: 'bg-mark' }
   if (!checked) return { text: 'Connecting', dot: 'bg-faint' }
-  if (!health || health.state === 'offline') return { text: 'Model server offline', dot: 'bg-bad' }
+  if (!health || health.state === 'offline') return { text: health ? 'Model server offline' : "Can't reach the backend", dot: 'bg-bad' }
   if (health.state === 'missing') return { text: 'Choose a model', dot: 'bg-bad' }
+  if (health.pilot && health.model === browserName) {
+    if (browser.phase === 'loading') return { text: `Getting the AI model ready, ${browser.percent}%`, dot: 'bg-mark' }
+    if (browser.phase === 'failed') return { text: 'AI model unavailable', dot: 'bg-bad' }
+    if (browser.phase === 'idle') return { text: 'AI model loads with your first question', dot: 'bg-faint' }
+    return { text: 'AI model ready', dot: 'bg-good' }
+  }
   if (health.loaded && health.gpu != null && health.gpu < 100) return { text: `${health.model}, ${health.gpu}% on GPU`, dot: 'bg-mark' }
   return { text: health.model, dot: health.loaded === false && !health.pilot ? 'bg-faint' : 'bg-good' }
 }
@@ -20,7 +27,7 @@ export default function StatusBar({ health, checked, switching, progress, upload
   restore(paper: Paper): void
   settings(): void
 }) {
-  const model = modelState(health, checked, switching)
+  const model = modelState(health, checked, switching, useBrowserModel())
   const reading = progress && progress.searchable + progress.failed < progress.total
   const done = progress && (reading ? progress.searchable : progress.ready)
   return (

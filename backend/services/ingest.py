@@ -4,6 +4,7 @@ Uploads return as soon as the file is stored. Each paper then passes two stages:
 which it can be chatted with, and figures. Text always goes first across the whole queue, so
 dropping 1,000 PDFs makes the library usable long before the last figure is analysed.
 """
+import asyncio
 import logging
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
@@ -12,6 +13,7 @@ from queue import PriorityQueue
 from threading import Lock, Thread
 
 from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
 
 from backend.config import settings
 from backend.db import database
@@ -34,14 +36,14 @@ class Unreadable(Exception):
     """The PDF itself is the problem; the message is shown to the user."""
 
 
-def _read(function, paper_id: str):
+def _read(function, paper_id: str, *args):
     path = pdf_processor.path_for(paper_id)
     if _readers:
         # Parsing is CPU-bound and PyMuPDF is not thread-safe: processes give real parallelism
         # and never block the chat requests served by this one.
-        return _readers.submit(function, path).result()
+        return _readers.submit(function, path, *args).result()
     with pdf_processor.pdf_lock:
-        return function(path)
+        return function(path, *args)
 
 
 def _update(paper_id: str, **values) -> bool:
@@ -83,7 +85,7 @@ def _repair_title(paper_id: str, heading: str) -> None:
 
 
 def index_figures(paper_id: str) -> None:
-    items, previews = _read(figure_extractor.scan, paper_id)
+    items, previews = _read(figure_extractor.scan, paper_id, not settings.pilot)
     if not settings.pilot:
         keyword_index.store(paper_id, 'figure', [(i['page'], f"{i['caption']} {i['labels']}") for i in items])
     vector_store.store_figures(paper_id, items, previews)
@@ -113,9 +115,24 @@ def run_stage(paper_id: str, stage: int) -> bool:
 
 
 def process(paper_id: str) -> None:
-    """Index one paper to completion in the current context (hosted requests and tests)."""
+    """Index one paper to completion in the current context, without the worker pool."""
     if run_stage(paper_id, TEXT):
         run_stage(paper_id, FIGURES)
+
+
+_one_at_a_time = asyncio.Semaphore(1)
+
+
+async def process_in_turn(paper_id: str) -> None:
+    """Hosted indexing. A free server has 512 MB, enough to index one paper but not four.
+
+    Waiting here, rather than on a lock inside a thread, keeps threads free for other requests.
+    """
+    for stage in (TEXT, FIGURES):
+        # Waiters are served in order, so every waiting paper gets its text before any figures.
+        async with _one_at_a_time:
+            if not await run_in_threadpool(run_stage, paper_id, stage):
+                return
 
 
 def _work() -> None:

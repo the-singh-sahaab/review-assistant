@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Eye } from 'lucide-react'
 import { api } from '../api'
-import { browserName } from '../api/browserModel'
+import { browserName, prepareBrowser, useBrowserModel } from '../api/browserModel'
 import type { Health } from '../types'
 import type { Profile } from './Account'
 import Dialog from './Dialog'
@@ -57,6 +57,7 @@ function Downloads({ health, refresh }: { health: Health; refresh(): void }) {
 }
 
 export default function SettingsDialog({ health, switching, selectModel, refresh, profile, close }: Props) {
+  const browser = useBrowserModel()
   return (
     <Dialog title="Settings" close={close}>
       <div className="space-y-6 p-6">
@@ -91,7 +92,15 @@ export default function SettingsDialog({ health, switching, selectModel, refresh
                 <p className="text-small text-mark">Only {health.gpu}% of this model fits on your GPU, so answers will be slow. A smaller model will respond much faster.</p>
               )}
             </fieldset>
-            {profile && health.model === browserName && <button className="btn" onClick={() => selectModel(browserName)}>Reconnect browser model</button>}
+            {profile && health.model === browserName && (
+              <div className="space-y-2 text-small text-dim">
+                <p>This model runs on your own graphics card. The first visit downloads about 1 GB; later visits reuse it.</p>
+                {browser.phase === 'failed' && <>
+                  <p className="text-bad">{browser.error}</p>
+                  <button className="btn" onClick={() => void prepareBrowser().catch(() => undefined)}>Try again</button>
+                </>}
+              </div>
+            )}
             {!health.pilot && (
               <section className="space-y-2">
                 <h3 className="font-semibold">What else runs here</h3>

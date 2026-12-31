@@ -37,8 +37,10 @@ def progress(db: DB):
 
 
 def schedule(paper_id: str, background: BackgroundTasks) -> None:
-    if settings.pilot or not settings.index_workers:
+    if settings.pilot:
         # Runs after the response, still inside the caller's authenticated workspace.
+        background.add_task(ingest.process_in_turn, paper_id)
+    elif not settings.index_workers:
         background.add_task(ingest.process, paper_id)
     else:
         ingest.enqueue(paper_id)

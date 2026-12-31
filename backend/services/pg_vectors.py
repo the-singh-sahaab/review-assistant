@@ -14,7 +14,7 @@ def store(paper_id: str, kind: str, parts: list[tuple[int, str]]) -> None:
         conn.execute(text(f'DELETE FROM {schema}.chunks WHERE paper_id=:paper AND kind=:kind'),
                      {'paper': paper_id, 'kind': kind})
     try:
-        # Small batches keep peak memory inside a 512 MB instance.
+        # Saving as it goes keeps vectors from piling up inside a 512 MB instance.
         for offset in range(0, len(parts), 16):
             batch = parts[offset:offset + 16]
             vectors = text_encoder.encode_passages([body for _, body in batch])

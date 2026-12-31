@@ -9,6 +9,8 @@ export function authorize(token: string) {
   accessToken = token
 }
 
+export const OFFLINE = 'offline'
+
 async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
   const form = body instanceof FormData
   const doFetch = () => fetch(API_BASE + '/api' + path, {
@@ -27,7 +29,11 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
       break
     } catch (e) {
       // Reads are safe to retry: free servers drop connections while waking/restarting.
-      if (method !== 'GET' || signal?.aborted || attempt === 3) throw e
+      if (method !== 'GET' || signal?.aborted || attempt === 3) {
+        // fetch reports every network failure as a bare TypeError.
+        throw e instanceof TypeError
+          ? new Error("Can't reach the backend. Please try again later.", { cause: OFFLINE }) : e
+      }
       await new Promise(resolve => setTimeout(resolve, attempt * 3000))
     }
   }

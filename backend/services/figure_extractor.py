@@ -87,14 +87,17 @@ def _crop(page: pdf.Page, item: dict, longest: int, scale: float) -> bytes:
     return page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=box, annots=False).tobytes('png')
 
 
-def scan(path: Path) -> tuple[list[dict], list[bytes]]:
-    """Return every figure and a small preview of each for the image encoder."""
+def scan(path: Path, previews_wanted: bool = True) -> tuple[list[dict], list[bytes]]:
+    """Return every figure and, for the image encoder, a small preview of each."""
     items, previews = [], []
     with pdf.open(path) as doc:
         for page in doc:
             for item in _page_items(page):
                 items.append(item)
-                previews.append(_crop(page, item, 448, 1.5))
+                if previews_wanted:
+                    previews.append(_crop(page, item, 448, 1.5))
+    # MuPDF otherwise keeps up to 256 MB of decoded fonts and images after the file is closed.
+    pdf.TOOLS.store_shrink(100)
     return items, previews
 
 

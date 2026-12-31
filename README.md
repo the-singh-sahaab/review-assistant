@@ -121,6 +121,7 @@ In a synthetic library of 450 papers (22,500 passages), library search took 17 m
 - **PDF text is read in document order.** Sorting by position mixes the lines of two-column pages. On ten sample papers it left only 9% of 20-word spans intact.
 - **One text collection, filtered by paper.** Figures use a second collection only because SigLIP vectors have a different size and meaning.
 - **Diagrams are data.** The model returns links, never SVG or code, and each quote is checked against the source text.
+- **Hosted indexing takes turns.** The free server has 512 MB, and four papers at once ended the process. One at a time stays under 300 MB, with the text of every waiting paper indexed before any figures.
 - **Conversations live outside the interface tree.** Closing a window does not cancel its answer.
 
 ## Configuration
@@ -142,6 +143,8 @@ Copy `.env.example` to `.env`. The settings that matter locally:
 With `PILOT=true`, LitFlow becomes a private, invite-only service on Supabase (sign-in, Postgres with pgvector, file storage) with Ollama or an in-browser model. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The live edition is at <https://shubhamsingh02-litflow-web.static.hf.space> (invited emails only). The page is a static Hugging Face Space and the API runs on Render, which redeploys on every push to `lightflow-2.0`. **Publish both together:** a page from one version can call endpoints that the other no longer has.
+
+With no hosted model attached, the chat opens at once and a small model downloads in the background to run in the visitor's browser. If the page says it can't reach the backend, see the checks in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 Hosted mode has no image encoder, so figure search there uses captions only.
 

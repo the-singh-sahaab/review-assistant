@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Library, FilePenLine, History, MessageSquare, Pin, Settings2, X, type LucideIcon } from 'lucide-react'
 import { api } from './api'
-import { browserName, connectBrowser } from './api/browserModel'
+import { answerInBrowser, browserName } from './api/browserModel'
 import type { Profile } from './components/Account'
 import ClearChat from './components/ClearChat'
 import Conversation from './components/Conversation'
@@ -13,7 +13,7 @@ import PaperWindow from './components/PaperWindow'
 import SettingsDialog from './components/SettingsDialog'
 import StatusBar from './components/StatusBar'
 import TimelinePanel from './components/TimelinePanel'
-import { forget } from './state/conversations'
+import { forget, reloadFailed } from './state/conversations'
 import { useLibrary } from './state/library'
 import { useWindows } from './state/windows'
 import type { Health, Paper } from './types'
@@ -45,15 +45,13 @@ export default function App({ profile }: { profile?: Profile }) {
   const [health, setHealth] = useState<Health>()
   const [checked, setChecked] = useState(false)
   const [switching, setSwitching] = useState(false)
-  const [browserProgress, setBrowserProgress] = useState('')
   const [discussed, setDiscussed] = useState<Set<string>>(new Set())
   const latestCheck = useRef(0)
   const files = useRef<HTMLInputElement>(null)
   const folder = useRef<HTMLInputElement>(null)
 
   const report = useCallback((e: unknown) => {
-    setError(e instanceof TypeError ? 'Cannot reach the LitFlow server. Check that it is running, then try again.'
-      : e instanceof Error ? e.message : String(e))
+    setError(e instanceof Error ? e.message : String(e))
   }, [])
   const library = useLibrary(report)
   const { windows, open, raise, change, close } = useWindows()
@@ -69,9 +67,23 @@ export default function App({ profile }: { profile?: Profile }) {
   }, [])
   useEffect(() => {
     void check()
-    const timer = setInterval(check, 20000)
-    return () => clearInterval(timer)
   }, [check])
+  const offline = checked && !health
+  useEffect(() => {
+    const timer = setInterval(check, offline ? 5000 : 20000)
+    return () => clearInterval(timer)
+  }, [check, offline])
+  // Pick up where the outage interrupted, without asking for a page reload.
+  const wasOffline = useRef(false)
+  useEffect(() => {
+    if (wasOffline.current && !offline) {
+      setError('')
+      void library.refresh()
+      void library.refreshPins()
+      reloadFailed()
+    }
+    wasOffline.current = offline
+  }, [offline])
   const refreshThreads = useCallback(() => {
     api.threads().then((ids) => setDiscussed(new Set(ids))).catch(() => undefined)
   }, [])
@@ -80,7 +92,6 @@ export default function App({ profile }: { profile?: Profile }) {
   async function selectModel(name: string) {
     setSwitching(true)
     try {
-      if (profile && name === browserName) await connectBrowser(setBrowserProgress)
       const status = await api.selectModel(name)
       latestCheck.current++
       setHealth(status)
@@ -90,20 +101,17 @@ export default function App({ profile }: { profile?: Profile }) {
       report(e)
       void check()
     } finally {
-      setBrowserProgress('')
       setSwitching(false)
     }
   }
+  // A hosted server without its own model answers through this browser. Choose that and start
+  // the download without asking, so a new visitor lands in the chat instead of a setup page.
   useEffect(() => {
-    // The browser-model relay is a live WebSocket held in server memory; free servers
-    // sleep and drop it. Re-open it whenever this tab mounts with that model selected.
-    if (profile && health?.model === browserName) {
-      connectBrowser(setBrowserProgress).catch(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5000))
-        await connectBrowser(setBrowserProgress).catch(() => undefined)
-      })
-    }
-  }, [profile, health?.model])
+    if (!profile || !health) return
+    if (health.state === 'missing' && health.models.length === 1 && health.models[0] === browserName) {
+      void api.selectModel(browserName).then(setHealth).catch(report)
+    } else answerInBrowser(health.model === browserName)
+  }, [profile, health?.model, health?.state, report])
 
   // Below 900px the side panels overlay the chat, so only one can be open.
   function toggleTimeline() {
@@ -113,6 +121,10 @@ export default function App({ profile }: { profile?: Profile }) {
   function openPaper(paper: Paper) {
     open(paper.id, timeline ? Math.min(464, innerWidth * 0.42) : 0)
     if (isPhone()) setSide(null)
+  }
+  function discard(id: string) {
+    close(id)
+    forget(id)
   }
   const pinning = (paperId: string | null) => ({
     pinned: (content: string) => pins.some((p) => p.paper_id === paperId && p.content === content),
@@ -130,7 +142,7 @@ export default function App({ profile }: { profile?: Profile }) {
     setMain(view)
   }
   const selected = details ? byId.get(details) : undefined
-  const message = error || browserProgress || library.notice
+  const message = error || library.notice
 
   return (
     <div
@@ -179,9 +191,11 @@ export default function App({ profile }: { profile?: Profile }) {
               <LibraryPanel
                 papers={papers}
                 loaded={library.loaded}
+                offline={offline}
                 discussed={discussed}
                 addFiles={() => files.current?.click()}
                 addFolder={() => folder.current?.click()}
+                remove={async (ids) => (await library.remove(ids)).forEach(discard)}
                 open={openPaper}
                 details={(paper) => setDetails(paper.id)}
               />
@@ -266,8 +280,7 @@ export default function App({ profile }: { profile?: Profile }) {
           }}
           removed={() => {
             setDetails(undefined)
-            close(selected.id)
-            forget(selected.id)
+            discard(selected.id)
             void library.refresh()
             void library.refreshPins()
           }}

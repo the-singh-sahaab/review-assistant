@@ -21,7 +21,8 @@ from backend.config import settings
 ARCHIVE = 'https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz'
 FILES = ('model.onnx', 'tokenizer.json')
 GPU_MODEL = 'all-minilm:l6-v2'
-BATCH = 32
+# One slow CPU gains nothing from batching: single passages took half the time and memory there.
+BATCH = 1 if settings.pilot else 32
 WINDOW = 256  # tokens MiniLM was trained on
 
 log = logging.getLogger(__name__)
@@ -72,6 +73,10 @@ def _load() -> tuple:
         tokenizer.no_padding()
         options = ort.SessionOptions()
         options.enable_mem_pattern = False
+        if settings.pilot:
+            # The arena trades memory for speed, and memory is what a free server lacks.
+            options.enable_cpu_mem_arena = False
+            options.intra_op_num_threads = 1
         _session = (tokenizer, ort.InferenceSession(str(model_dir() / 'model.onnx'), sess_options=options,
                                                     providers=['CPUExecutionProvider']))
     return _session
