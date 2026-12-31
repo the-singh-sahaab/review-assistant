@@ -24,6 +24,22 @@ async function uploadOne(file: File): Promise<boolean> {
   }
 }
 
+/**
+ * Restart papers that a server restart cut off; free servers restart often. The count survives
+ * reloads, so a paper that itself brings the server down is not retried forever.
+ */
+async function resumeInterrupted(papers: Paper[]): Promise<boolean> {
+  const key = 'litflow-resumed'
+  const attempts: Record<string, number> = JSON.parse(localStorage.getItem(key) ?? '{}')
+  const cut = papers.filter((p) => p.index_error?.startsWith('Indexing was interrupted') && (attempts[p.id] ?? 0) < 3)
+  for (const { id } of cut) {
+    attempts[id] = (attempts[id] ?? 0) + 1
+    localStorage.setItem(key, JSON.stringify(attempts))
+    await api.reindex(id)
+  }
+  return !!cut.length
+}
+
 export function useLibrary(report: Report) {
   const [papers, setPapers] = useState<Paper[]>([])
   const [pins, setPins] = useState<Pin[]>([])
@@ -46,6 +62,11 @@ export function useLibrary(report: Report) {
       report(error)
     }
   }, [report])
+
+  // Once per visit, right after the list first arrives.
+  useEffect(() => {
+    if (loaded) resumeInterrupted(papers).then((resumed) => (resumed ? refresh() : undefined)).catch(report)
+  }, [loaded])
 
   useEffect(() => {
     void refresh()

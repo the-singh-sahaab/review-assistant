@@ -103,7 +103,7 @@ No containers: the frontend and backend are deployed separately.
 
 - **Backend — Render blueprint (native Python, no Docker).** Dashboard → **New → Blueprint**, select branch `lightflow-2.0`. [`render.yaml`](render.yaml) installs `backend/requirements.txt`, pre-caches embeddings, and starts one Uvicorn worker; health check is `/api/config`. Fill the prompted variables (`APP_ORIGIN` = the frontend's `*.static.hf.space` origin, `ALLOWED_HOSTS` = the backend's own `*.onrender.com` hostname, plus the Supabase values from §1–2). Hugging Face Gradio/Docker Spaces return 402 on free accounts (verified), so HF hosts only the static frontend.
 - **Supabase:** create the project, run `supabase/setup.sql`, and set **Authentication → URL Configuration** Site/Redirect URL to the frontend origin above.
-- Render's free web service has 512 MB RAM. Hosted indexing therefore handles one paper at a time, one passage at a time, and frees PDF memory between papers. Under a 512 MB limit, 22 papers uploaded together peaked below 300 MB of application memory; the previous version was killed partway through.
+- Render's free web service has 512 MB RAM. Hosted indexing therefore handles one paper at a time, one passage at a time, and frees PDF memory between papers. Under a 512 MB limit, 22 papers uploaded together peaked below 300 MB of application memory; the previous version was killed partway through. The free tier's small CPU share makes this slow: allow 2 to 4 minutes per paper. Papers cut off by a restart resume when their owner next opens the page.
 
 ### When the page says "Can't reach the backend"
 
