@@ -27,3 +27,5 @@ dist/
 *.pem
 *.key
 dist-hosted/
+# Recorded by backend/build_demo.py; contains whole papers.
+frontend/public/demo/

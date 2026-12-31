@@ -1,8 +1,10 @@
+import { demo } from '../api'
 import type { Health, Paper, Progress } from '../types'
 import { browserName, useBrowserModel, type BrowserModel } from '../api/browserModel'
 import { unfinished } from '../state/library'
 
 function modelState(health: Health | undefined, checked: boolean, switching: boolean, browser: BrowserModel) {
+  if (demo) return { text: 'Demo with saved answers. About and credits', dot: 'bg-mark' }
   if (switching) return { text: 'Switching model', dot: 'bg-mark' }
   if (!checked) return { text: 'Connecting', dot: 'bg-faint' }
   if (!health || health.state === 'offline') return { text: health ? 'Model server offline' : "Can't reach the backend", dot: 'bg-bad' }

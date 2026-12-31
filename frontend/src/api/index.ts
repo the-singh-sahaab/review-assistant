@@ -1,4 +1,5 @@
 import type { ChatEvent, Figure, Health, Message, Metadata, Mode, Note, Paper, Pin, Progress, Thread } from '../types'
+import { demoApi, loadRecording } from './demo'
 
 // Empty for same-origin hosting; set at build time when the API lives on another domain.
 export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
@@ -54,11 +55,11 @@ async function json<T>(path: string, method?: string, body?: unknown): Promise<T
   return response.json()
 }
 
-export const api = {
+const server = {
   session: () => json<{user:string}>('/session','POST'),
-  logout: () => request('/session','DELETE'),
+  logout: (): Promise<unknown> => request('/session','DELETE'),
   savedDraft: () => json<{content:string}>('/draft'),
-  saveDraft: (content:string) => request('/draft','PUT',{content}),
+  saveDraft: (content:string): Promise<unknown> => request('/draft','PUT',{content}),
   health: () => json<Health>('/health'),
   selectModel: (model: string) => json<Health>('/model', 'PUT', { model }),
   async install(model: string, signal: AbortSignal, progress: (value: number) => void) {
@@ -74,21 +75,32 @@ export const api = {
   },
   update: (id: string, data: Metadata) => json<Paper>(`/papers/${id}`, 'PUT', data),
   reindex: (id: string) => json<Paper>(`/papers/${id}/reindex`, 'POST'),
-  remove: (id: string) => request(`/papers/${id}`, 'DELETE'),
+  remove: (id: string): Promise<unknown> => request(`/papers/${id}`, 'DELETE'),
   pdf: (id: string, page = 1) => `${API_BASE}/api/papers/${id}/pdf#page=${page}`,
   figure: (id: string, index: number) => `${API_BASE}/api/papers/${id}/figures/${index}`,
   threads: () => json<Thread[]>('/chat/threads'),
   history: (thread: Thread) => json<Message[]>(`/chat/${thread}/history`),
-  clearHistory: (thread: Thread) => request(`/chat/${thread}/history`, 'DELETE'),
+  clearHistory: (thread: Thread): Promise<unknown> => request(`/chat/${thread}/history`, 'DELETE'),
   pins: () => json<Pin[]>('/pins'),
   savePin: (note: Note, id?: string) => json<Pin>(id ? `/pins/${id}` : '/pins', id ? 'PUT' : 'POST', note),
-  unpin: (id: string) => request(`/pins/${id}`, 'DELETE'),
+  unpin: (id: string): Promise<unknown> => request(`/pins/${id}`, 'DELETE'),
   async draft(focus: string, signal: AbortSignal, receive: (event: DraftEvent) => void) {
     await events<DraftEvent>(await request('/draft', 'POST', { focus }, signal), receive)
   },
   async chat(thread: Thread, question: Ask, signal: AbortSignal, receive: (event: ChatEvent) => void) {
     await events<ChatEvent>(await request(`/chat/${thread}`, 'POST', question, signal), receive)
   },
+}
+
+export type Api = typeof server
+/** Everything the interface asks for goes through here, so the demo only has to swap this object. */
+export let api: Api = server
+export let demo = false
+
+export async function openDemo() {
+  await loadRecording()
+  api = demoApi
+  demo = true
 }
 
 export interface Ask {

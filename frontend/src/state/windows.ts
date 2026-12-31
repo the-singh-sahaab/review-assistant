@@ -1,3 +1,4 @@
+import { demo } from '../api'
 import { useEffect, useState } from 'react'
 
 export interface PaperWindow {
@@ -40,7 +41,9 @@ export function fit(w: PaperWindow): PaperWindow {
 /** Open paper windows, back to front. Layout is remembered on this device. */
 export function useWindows() {
   const [windows, setWindows] = useState<PaperWindow[]>(() => restore().map(fit))
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(windows)), [windows])
+  useEffect(() => {
+    if (!demo) localStorage.setItem(KEY, JSON.stringify(windows))
+  }, [windows])
   useEffect(() => {
     const refit = () => setWindows((all) => all.map(fit))
     addEventListener('resize', refit)

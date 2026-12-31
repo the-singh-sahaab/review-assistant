@@ -2,7 +2,9 @@
 
 A literature review workspace that runs on your own computer.
 
-**[Open the live app](https://shubhamsingh02-litflow-web.static.hf.space)** (sign-in is by invitation; to try it without an account, follow the [Quickstart](#quickstart))
+**[Try the demo](https://shubhamsingh02-litflow-web.static.hf.space/#demo)** (no account needed) · **[Open the live app](https://shubhamsingh02-litflow-web.static.hf.space)** (sign-in is by invitation)
+
+The demo is read-only: six open-access papers with answers the app gave earlier. To ask your own questions, follow the [Quickstart](#quickstart).
 
 ## The problem
 
@@ -69,7 +71,7 @@ FastAPI
 frontend/src/
 ├── App.tsx       layout: activity bar, side panel, main view, timeline, windows
 ├── state/        conversations, library and window layout, outside the component tree
-├── api/          typed requests and event streams
+├── api/          typed requests and event streams; demo.ts replays recorded answers
 └── components/   one file per panel
 ```
 
@@ -160,7 +162,7 @@ Hosted mode has no image encoder, so figure search there uses captions only.
 ## Tests
 
 ```sh
-python -m unittest backend.tests.test_services backend.tests.test_workflow backend.tests.test_pilot
+python -m unittest backend.tests.test_services backend.tests.test_workflow backend.tests.test_pilot backend.tests.test_demo
 npm --prefix frontend run build
 ```
 

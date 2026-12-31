@@ -1,0 +1,30 @@
+{
+  "papers": {
+    "clay": {"file": "clay.pdf", "title": "Role of Clay Mineralogy in the Stabilization of Soil Organic Carbon in Olive Groves under Contrasted Soil Management", "author": "Julio Calero", "year": 2022, "authors": "Julio Calero et al., Minerals", "doi": "10.3390/min13010060"},
+    "ecology": {"file": "ecology.pdf", "title": "Deep learning for sustainable agriculture needs ecology and human involvement", "author": "Masahiro Ryo", "year": 2022, "authors": "Masahiro Ryo et al., Journal of Sustainable Agriculture and Environment", "doi": "10.1002/sae2.12036"},
+    "carbon": {"file": "carbon.pdf", "title": "Carbon farming: Are soil carbon certificates a suitable tool for climate change mitigation?", "author": "Carsten Paul", "year": 2023, "authors": "Carsten Paul et al., Journal of Environmental Management", "doi": "10.1016/j.jenvman.2022.117142"},
+    "climate": {"file": "climate.pdf", "title": "Climate change impacts on long-term field experiments in Germany", "author": "Cenk Donmez", "year": 2023, "authors": "Cenk Donmez et al., Agricultural Systems", "doi": "10.1016/j.agsy.2022.103578"},
+    "legumes": {"file": "legumes.pdf", "title": "Transition to legume-supported farming in Europe through redesigning cropping systems", "author": "Inka Notz", "year": 2023, "authors": "Inka Notz et al., Agronomy for Sustainable Development", "doi": "10.1007/s13593-022-00861-w"},
+    "agroforestry": {"file": "agroforestry.pdf", "title": "Multifunctionality of temperate alley-cropping agroforestry outperforms open cropland and grassland", "author": "Edzo Veldkamp", "year": 2023, "authors": "Edzo Veldkamp et al., Communications Earth & Environment", "doi": "10.1038/s43247-023-00680-1"}
+  },
+  "questions": {
+    "library": [
+      "What are the main findings across these papers?",
+      "Which farming practices store carbon in the soil, and what are the limits?",
+      "Which research gaps come up most often?",
+      "Show me a map of the study sites",
+      "Draw a flowchart of the steps used to redesign cropping systems with legumes"
+    ],
+    "timeline": [
+      "How have the methods changed over time?",
+      "Which problems are still open?"
+    ],
+    "clay": ["What did this paper find?", "How was the study done?"],
+    "ecology": ["What did this paper find?", "What are its limitations?"],
+    "carbon": ["What did this paper find?", "What are the risks of soil carbon certificates?"],
+    "climate": ["How will climate change affect the field experiment sites?", "Show me the map of the field experiments"],
+    "legumes": ["What did this paper find?", "How was the study done?"],
+    "agroforestry": ["What did this paper find?", "Show the ecosystem functions and their indicators"]
+  },
+  "pins": [["library", 1], ["carbon", 1]]
+}

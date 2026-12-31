@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Copy, Download, Eye, FileText } from 'lucide-react'
-import { api } from '../api'
+import { api, demo } from '../api'
 import type { Figure } from '../types'
 import Dialog from './Dialog'
 
 async function toPng(url: string) {
   const image = new Image()
-  image.crossOrigin = 'use-credentials'
+  image.crossOrigin = demo ? 'anonymous' : 'use-credentials'
   image.src = url
   await image.decode()
   const canvas = document.createElement('canvas')
@@ -31,14 +31,14 @@ export function ImageActions({ url, filename }: { url: string; filename: string 
       <button className="text-btn" onClick={copy}>
         <Copy size={16} /> {notice || 'Copy'}
       </button>
-      <a className="text-btn" href={url} download={`${filename}.png`}>
+      <a className="text-btn" href={url} download={`${filename}.${demo ? 'jpg' : 'png'}`}>
         <Download size={16} /> Save
       </a>
     </>
   )
 }
 
-function FigureCard({ figure, explain }: { figure: Figure; explain?(figure: Figure): void }) {
+function FigureCard({ figure, explain }: { figure: Figure; explain?(): void }) {
   const [open, setOpen] = useState(false)
   const url = api.figure(figure.paper_id, figure.index)
   const name = `figure-page-${figure.page}`
@@ -56,7 +56,7 @@ function FigureCard({ figure, explain }: { figure: Figure; explain?(figure: Figu
         </a>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {explain && (
-            <button className="text-btn" onClick={() => explain(figure)}>
+            <button className="text-btn" onClick={explain}>
               <Eye size={16} /> Explain
             </button>
           )}
@@ -72,11 +72,11 @@ function FigureCard({ figure, explain }: { figure: Figure; explain?(figure: Figu
   )
 }
 
-export default function Figures({ items, explain }: { items: Figure[]; explain?(figure: Figure): void }) {
+export default function Figures({ items, explain }: { items: Figure[]; explain(figure: Figure): (() => void) | undefined }) {
   return (
     <div className={`mt-4 grid gap-4 ${items.length > 1 ? 'grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))]' : ''}`}>
       {items.map((figure) => (
-        <FigureCard key={`${figure.paper_id}-${figure.index}`} figure={figure} explain={explain} />
+        <FigureCard key={`${figure.paper_id}-${figure.index}`} figure={figure} explain={explain(figure)} />
       ))}
     </div>
   )

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Check, FileText, Image as ImageIcon, Pin, RotateCcw, Square, Workflow } from 'lucide-react'
-import { api, type Ask } from '../api'
+import { api, demo, type Ask } from '../api'
+import { isRecorded, recordedQuestions } from '../api/demo'
 import { load, send, stop, useConversation } from '../state/conversations'
 import type { Message, Thread } from '../types'
 import Figures from './Figures'
@@ -21,7 +22,8 @@ export interface ConversationProps {
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 
-function Reply({ message, question, live, ask, pinned, pin }: {
+function Reply({ thread, message, question, live, ask, pinned, pin }: {
+  thread: Thread
   message: Message
   question: string
   live: boolean
@@ -30,6 +32,8 @@ function Reply({ message, question, live, ask, pinned, pin }: {
   pin(): void
 }) {
   const { content, visual, sources, error, stats } = message
+  const can = (next: Ask) => !live && (!demo || isRecorded(thread, next))
+  const sketch: Ask = { question: `Draw a flowchart: ${question}`.slice(0, 2000), mode: 'diagram' }
   return (
     <article className="min-w-0">
       {live && !content && (
@@ -44,12 +48,15 @@ function Reply({ message, question, live, ask, pinned, pin }: {
       {visual?.kind === 'figures' && (
         <Figures
           items={visual.items}
-          explain={live ? undefined : (figure) => ask({ question: 'Explain this figure', mode: 'explain', figure: { paper_id: figure.paper_id, index: figure.index } })}
+          explain={(figure) => {
+            const next: Ask = { question: 'Explain this figure', mode: 'explain', figure: { paper_id: figure.paper_id, index: figure.index } }
+            return can(next) ? () => ask(next) : undefined
+          }}
         />
       )}
       {visual?.kind === 'diagram' && <FlowDiagram title={visual.title} links={visual.links} />}
-      {visual?.kind === 'missing' && !live && (
-        <button className="btn mt-4" onClick={() => ask({ question: `Draw a flowchart: ${question}`.slice(0, 2000), mode: 'diagram' })}>
+      {visual?.kind === 'missing' && can(sketch) && (
+        <button className="btn mt-4" onClick={() => ask(sketch)}>
           <Workflow size={16} /> Sketch it as a flowchart
         </button>
       )}
@@ -105,11 +112,14 @@ export default function Conversation({ thread, placeholder, intro, suggestions, 
     if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight
   }, [messages])
   useEffect(() => {
-    const node = input.current!
+    const node = input.current
+    if (!node) return // the demo has no question box
     node.style.height = 'auto'
     if (node.scrollHeight) node.style.height = `${Math.min(160, node.scrollHeight)}px`
   }, [question])
 
+  const asked = new Set(messages.map((message) => message.content))
+  const unasked = demo ? recordedQuestions(thread).filter((text) => !asked.has(text)) : []
   const unavailable = loading || !!error || !!blocked
   function ask(next: Ask) {
     if (unavailable || busy || !next.question.trim()) return
@@ -148,6 +158,7 @@ export default function Conversation({ thread, placeholder, intro, suggestions, 
                 ) : (
                   <Reply
                     key={i}
+                    thread={thread}
                     message={message}
                     question={messages[i - 1]?.content ?? ''}
                     live={busy && i === messages.length - 1}
@@ -157,13 +168,23 @@ export default function Conversation({ thread, placeholder, intro, suggestions, 
                   />
                 ),
               )}
+              {!busy && !!unasked.length && (
+                <div className="space-y-2 border-t border-line pt-6">
+                  <p className="text-small text-faint">More to ask</p>
+                  {unasked.map((text) => (
+                    <button key={text} className="block w-full rounded border border-line px-4 py-2 text-left text-small text-dim hover:bg-raised hover:text-ink" onClick={() => ask({ question: text })}>
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div className="my-auto space-y-6">
               {intro}
               {!blocked && (
                 <ul className="-mx-4">
-                  {suggestions.map((text) => (
+                  {(demo ? unasked : suggestions).map((text) => (
                     <li key={text}>
                       <button className="w-full rounded px-4 py-2 text-left text-dim hover:bg-raised hover:text-ink" onClick={() => ask({ question: text })}>
                         {text}
@@ -178,7 +199,9 @@ export default function Conversation({ thread, placeholder, intro, suggestions, 
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
         {blocked && <p role="status" className="mb-2 text-small text-faint">{blocked}</p>}
-        <div className="flex items-end gap-1 glass-raised rounded-lg p-2 focus-within:border-faint">
+        {demo ? (
+          <p className="px-2 text-small text-faint">These are saved answers from the app. Sign in to ask your own questions.</p>
+        ) : <div className="flex items-end gap-1 glass-raised rounded-lg p-2 focus-within:border-faint">
           <button
             className={`icon-btn ${findFigure ? 'bg-mark/20 text-mark' : ''}`}
             title="Look for a figure"
@@ -216,7 +239,7 @@ export default function Conversation({ thread, placeholder, intro, suggestions, 
           >
             {busy ? <Square size={12} fill="currentColor" /> : <ArrowUp size={16} strokeWidth={2.4} />}
           </button>
-        </div>
+        </div>}
       </div>
     </section>
   )
