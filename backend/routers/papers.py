@@ -52,8 +52,8 @@ def upload(file: UploadFile, db: DB, background: BackgroundTasks):
     filename = (file.filename or '').replace('\\', '/').split('/')[-1].strip() or None
     if len(data) > MAX_BYTES:
         raise HTTPException(413, 'PDF exceeds the 50 MB limit.')
-    if not vector_store.ready():
-        raise HTTPException(503, 'Install the search models first: python -m backend.setup_models')
+    if problem := vector_store.problem():
+        raise HTTPException(503, problem)
     digest = sha256(data).hexdigest()
     if db.exec(select(Paper.id).where(Paper.digest == digest)).first():
         raise HTTPException(409, 'This PDF is already in your library.')

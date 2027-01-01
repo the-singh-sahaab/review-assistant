@@ -4,6 +4,7 @@ Local mode uses ChromaDB (HNSW). All paper text shares ONE collection, scoped by
 Figures live beside it only because SigLIP vectors have a different size and meaning.
 Hosted mode delegates to pgvector.
 """
+import re
 from functools import lru_cache, wraps
 from threading import RLock
 
@@ -13,9 +14,13 @@ from backend.services import image_encoder, pg_vectors, text_encoder
 Hit = tuple[str, int, int, str]  # paper_id, idx, page, body
 
 
-def ready() -> bool:
+def problem() -> str | None:
     # Hosted mode downloads MiniLM at startup instead of requiring a setup step.
-    return settings.pilot or text_encoder.ready()
+    return None if settings.pilot else text_encoder.problem()
+
+
+def ready() -> bool:
+    return problem() is None
 
 
 _opening = RLock()
@@ -45,14 +50,34 @@ def client():
                                      settings=Settings(anonymized_telemetry=False))
 
 
+def _text_name() -> str:
+    model = text_encoder.active()
+    return 'paper_chunks' if model == text_encoder.MINILM else 'paper_chunks_' + re.sub(r'\W+', '_', model).strip('_')
+
+
+FIGURES = 'paper_figures_384'
+
+
 @_shared
 def collection():
-    return client().get_or_create_collection('paper_chunks')
+    return client().get_or_create_collection(_text_name())
 
 
 @_shared
 def figures():
-    return client().get_or_create_collection('paper_figures', metadata={'hnsw:space': 'cosine'})
+    return client().get_or_create_collection(FIGURES, metadata={'hnsw:space': 'cosine'})
+
+
+def missing(paper_ids: list[str]) -> set[str]:
+    """Papers without passages in the current index, for example after TEXT_MODEL was changed."""
+    return {key for key in paper_ids if not collection().get(where=_where(key), limit=1, include=[])['ids']}
+
+
+def drop_unused() -> None:
+    """Delete indexes of models no longer in use. They are derived from the PDFs and can be rebuilt."""
+    for found in client().list_collections():
+        if found.name.startswith(('paper_chunks', 'paper_figures')) and found.name not in {_text_name(), FIGURES}:
+            client().delete_collection(found.name)
 
 
 def _where(paper_id: str | None) -> dict | None:

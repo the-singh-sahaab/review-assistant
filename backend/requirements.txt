@@ -7,7 +7,7 @@ openai==2.8.1
 httpx==0.28.1
 PyMuPDF==1.26.7
 chromadb==1.5.9
-# Local ONNX encoders: MiniLM for text, SigLIP for figures.
+# Local ONNX encoders: SigLIP for figures, MiniLM for text when Ollama is not used.
 onnxruntime==1.32.0
 tokenizers==0.22.2
 numpy==2.5.5
