@@ -94,7 +94,7 @@ Every architectural decision and commit must adhere to these non-negotiable rule
   * `LOCAL_LLM_BASE_URL=http://localhost:11434/v1`
   * `LOCAL_LLM_MODEL=inkling-2-mini` *(configurable to any local GGUF/Ollama model)*
   * `LOCAL_LLM_TIMEOUT=120` *(generous timeout for local inference)*
-* **Local Embeddings:** Use **ChromaDB's default local embedding function** (`all-MiniLM-L6-v2` via ONNX) so embeddings run locally on CPU with zero external calls.
+* **Local Embeddings:** **EmbeddingGemma** through Ollama. `all-MiniLM-L6-v2` (ONNX, CPU) remains for the hosted edition and for setups without Ollama. Embeddings always run locally, with zero external calls. Measure retrieval before replacing a model.
 * **PDF Parsing:** `PyMuPDF` (`fitz`) extracting text + page numbers.
 * **Vector Store:** `ChromaDB` (local persistent mode). **Use ONE collection**; tag every chunk with `paper_id` and `page_number` in metadata.
 * **Relational Store:** `SQLite` via `SQLModel` (or `SQLAlchemy` + `Pydantic v2`) for papers, timeline metadata, conversations, and pinned insights.

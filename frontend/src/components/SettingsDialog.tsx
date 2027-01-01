@@ -106,9 +106,9 @@ export default function SettingsDialog({ health, switching, selectModel, refresh
                 <h3 className="font-semibold">What else runs here</h3>
                 <dl className="grid grid-cols-[120px_1fr] gap-y-2 text-small">
                   <dt className="text-faint">Text search</dt>
-                  <dd>{health.embeddings ? 'MiniLM, ready' : <span className="text-bad">Missing. Run python -m backend.setup_models</span>}</dd>
+                  <dd>{health.embeddings ? `${health.search_model}, ready` : <span className="text-bad">{health.search_problem}</span>}</dd>
                   <dt className="text-faint">Image search</dt>
-                  <dd>{health.images ? 'SigLIP, ready' : <span className="text-dim">Captions only. Run python -m backend.setup_models for image search.</span>}</dd>
+                  <dd>{health.images ? 'SigLIP 384, ready' : <span className="text-dim">Captions only. Run python -m backend.setup_models for image search.</span>}</dd>
                   <dt className="text-faint">Explains figures</dt>
                   <dd className={health.vision ? 'font-mono' : 'text-dim'}>{health.vision ?? 'No installed model can see images'}</dd>
                 </dl>

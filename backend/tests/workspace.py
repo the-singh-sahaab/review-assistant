@@ -43,7 +43,7 @@ class Workspace(unittest.TestCase):
         for name in names:
             stack.callback(client.delete_collection, name)
         for target, name, value in [
-            (settings, 'data_dir', path), (settings, 'index_workers', 0), (database, 'engine', engine),
+            (settings, 'data_dir', path), (settings, 'index_workers', 0), (settings, 'text_model', ''), (database, 'engine', engine),
             (vector_store, 'collection', lambda: text), (vector_store, 'figures', lambda: figures),
             # CPU text vectors and captions only: results must not depend on what is installed here.
             (text_encoder, '_on_gpu', lambda texts: None), (image_encoder, 'ready', lambda: False),

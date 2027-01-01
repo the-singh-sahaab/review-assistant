@@ -13,12 +13,15 @@ class Settings(BaseSettings):
     local_llm_timeout: float = Field(default=120, gt=0)
     # Blank means: use the chat model if it can see images, else any installed model that can.
     local_vision_model: str = ''
+    # Ollama model that embeds text for search. Blank uses the small built-in MiniLM instead, as does
+    # any setup without Ollama. Changing it re-indexes the library at the next start.
+    text_model: str = 'embeddinggemma:300m'
     # Reloading weights costs far more than generating an answer, so keep them resident.
     model_keep_alive: str = '30m'
     data_dir: Path = Path('data')
     # Papers indexed in parallel. 0 indexes inside the upload request (tests, tiny hosts).
     index_workers: int = Field(default=3, ge=0, le=8)
-    image_model_dir: Path = Path.home() / '.cache' / 'litflow' / 'siglip'
+    image_model_dir: Path = Path.home() / '.cache' / 'litflow' / 'siglip-384'
     pilot: bool = False
     app_origin: str = 'http://localhost:8080'
     supabase_url: str = ''

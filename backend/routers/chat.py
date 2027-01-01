@@ -3,6 +3,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from backend.db.database import DB, chronological, require_paper
 from backend.schemas import Question
@@ -43,8 +44,9 @@ async def chat(thread: str, body: Question, db: DB):
         raise HTTPException(422, 'Upload a paper before asking a question.')
     if thread in papers and not papers[thread].searchable and not rag.asks_for_title(body.question):
         raise HTTPException(409, papers[thread].index_error or 'This paper is still being read. Try again in a few seconds.')
-    if not vector_store.ready() and not (thread in papers and rag.asks_for_title(body.question)):
-        raise HTTPException(503, 'Install the search models first: python -m backend.setup_models')
+    if not (thread in papers and rag.asks_for_title(body.question)):
+        if problem := await run_in_threadpool(vector_store.problem):
+            raise HTTPException(503, problem)
     model = llm_client.selected(db)
     past = chat_history.recent(db, thread)
     exchange = chat_history.begin(db, thread, body.question)

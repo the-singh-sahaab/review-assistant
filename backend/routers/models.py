@@ -2,18 +2,21 @@ import json
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from backend.db.database import DB
 from backend.db.models import ModelPreference
 from backend.config import settings
 from backend.schemas import ModelSelection
-from backend.services import image_encoder, llm_client, vector_store
+from backend.services import image_encoder, llm_client, text_encoder, vector_store
 
 router = APIRouter()
 
 
 async def describe(model: str) -> dict:
-    return {**await llm_client.status(model), 'embeddings': vector_store.ready(), 'images': image_encoder.ready()}
+    problem = await run_in_threadpool(vector_store.problem)
+    return {**await llm_client.status(model), 'embeddings': not problem, 'search_model': text_encoder.active(),
+            'search_problem': problem, 'images': image_encoder.ready()}
 
 
 @router.get('/health')

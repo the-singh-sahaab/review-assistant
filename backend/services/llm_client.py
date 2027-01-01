@@ -42,14 +42,16 @@ if settings.ollama_service_url:
 # `server` keeps its configured spelling because saved model preferences are keyed by it.
 endpoint = server.replace('//localhost', '//127.0.0.1')
 ollama = bool(settings.ollama_service_url) or urlsplit(server).port == 11434
-# Small models that fit a 6 GB GPU. The first reads text and figures with one set of weights,
-# so nothing has to be swapped in and out of memory between questions.
+# Qwen3-VL reads text and figures with one set of weights, so nothing has to be swapped in and out
+# of memory between questions. litflow.py picks the size that fits the graphics card.
 downloads = {
-    'qwen3-vl:4b-instruct': 'Qwen3-VL · 4B · text and figures (recommended)',
+    'qwen3-vl:4b-instruct': 'Qwen3-VL · 4B · text and figures, for 6 to 8 GB GPUs',
     'qwen3-vl:2b-instruct': 'Qwen3-VL · 2B · text and figures, smallest',
+    'qwen3-vl:8b-instruct': 'Qwen3-VL · 8B · stronger, for GPUs with 10 GB or more',
+    'qwen3-vl:30b-a3b-instruct': 'Qwen3-VL · 30B · strongest, for GPUs with 24 GB',
     'llama3.2:3b': 'Llama 3.2 · 3B · fastest text answers',
     'nemotron-3-nano:4b': 'NVIDIA Nemotron 3 Nano · 4B',
-    'all-minilm:l6-v2': 'MiniLM · speeds up indexing on a GPU',
+    settings.text_model: 'Search model · finds passages by meaning',
 }
 _cache: dict[str, tuple[float, object]] = {}
 log = logging.getLogger(__name__)
@@ -80,6 +82,7 @@ async def installed(fresh: bool = False) -> list[str]:
         # Ollama's OpenAI endpoint also lists cloud aliases and embedders. Only keep local chat weights.
         names = [entry['name'] for entry in (await _fetch('/api/tags'))['models']
                  if not entry.get('remote_model') and not entry.get('remote_host')
+                 and 'embed' not in entry['name']
                  and 'bert' not in (entry.get('details') or {}).get('family', '')]
     else:
         names = [item.id for item in (await client.with_options(timeout=5).models.list()).data]
@@ -151,14 +154,14 @@ async def status(model: str) -> dict:
                 'url':'Private pilot', 'downloads':{}, 'pilot':True}
     if state == 'offline':
         return {'model': model, 'models': [], 'state': state, 'url': server, 'downloads': {}}
-    present = {*names, *(await _all_tags() if ollama else [])}
-    available = {key: title for key, title in downloads.items() if key not in present}
+    present = {*names, *(await all_tags() if ollama else [])}
+    available = {key: title for key, title in downloads.items() if key and key not in present}
     seeing = [name for name in names if 'vision' in await capabilities(name)]
     return {'model': model, 'models': names, 'state': state, 'url': server, 'vision_models': seeing,
             'vision': await vision_model(model), 'downloads': available if ollama else {}, **await memory(model)}
 
 
-async def _all_tags() -> list[str]:
+async def all_tags() -> list[str]:
     try:
         return [entry['name'] for entry in (await _fetch('/api/tags'))['models']]
     except (httpx.HTTPError, ValueError, KeyError):

@@ -1,6 +1,6 @@
 # Deploying LitFlow 2.0 (hosted edition)
 
-The hosted edition adds private accounts, cloud persistence and shared model servers while keeping every inference path self-hosted. It is built on the `lightflow-2.0` branch; `main` remains the single-user local edition.
+The hosted edition adds private accounts, cloud persistence and shared model servers while keeping every inference path self-hosted. It is built on the `lightflow-2.0` branch; `main` holds the local edition, which is the full product. Push to `lightflow-2.0` only when the online version should change, because Render redeploys on every push to it.
 
 The deployable unit is one FastAPI container plus one Ollama container. Postgres (with pgvector), private object storage and authentication come from a Supabase project you control. No paid LLM or embedding API is used.
 

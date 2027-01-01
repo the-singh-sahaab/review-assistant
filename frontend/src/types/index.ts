@@ -38,6 +38,9 @@ export interface Health {
   state: 'connected' | 'offline' | 'missing'
   url: string
   embeddings: boolean
+  search_model?: string
+  /** Why text search cannot run; null when it can. */
+  search_problem?: string | null
   images?: boolean
   vision?: string | null
   vision_models?: string[]

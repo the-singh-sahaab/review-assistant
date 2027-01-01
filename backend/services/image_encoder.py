@@ -1,7 +1,8 @@
 """SigLIP image and text embeddings: lets a sentence find a picture without any caption.
 
 SigLIP was chosen over CLIP by measuring caption-to-figure retrieval on 78 figures from real
-papers (recall@5 0.60 against 0.29).
+papers (recall@5 0.60 against 0.29). The 384-pixel version can read smaller details: on 78 figures it
+put the right one in the first four 72% of the time, against 56% at 224 pixels. SigLIP 2 did worse (44%).
 """
 import hashlib
 import io
@@ -13,15 +14,15 @@ import numpy as np
 
 from backend.config import settings
 
-SOURCE = ('https://huggingface.co/Xenova/siglip-base-patch16-224/resolve/'
-          '4649052661e53c7000355844105f8a1792088239/')
+SOURCE = ('https://huggingface.co/Xenova/siglip-base-patch16-384/resolve/'
+          '055b1a29f65a948093690309b082c8732095a39a/')
 # Pinned revision and digests: a changed upload must fail loudly, not alter search results.
 FILES = {
-    'onnx/vision_model_quantized.onnx': 'ef14a954f3d57e1806666432bd9785004c1dc27100aa260eee0cb0f10a5de058',
-    'onnx/text_model_quantized.onnx': 'ad0329b1f35acc66d8953ff2559ce358da8eb0a7011794cf951523d63a4dbce2',
+    'onnx/vision_model_quantized.onnx': '932086de104fbc4113118c43ad7d6b7385b12ddc83d55f71a70b820a639e6cd1',
+    'onnx/text_model_quantized.onnx': '365847766c277378445e6b20af375492bc84cb44810b028d22d117f7fad311e4',
     'tokenizer.json': None,
 }
-SIZE = 224
+SIZE = 384
 _lock = Lock()
 
 
@@ -74,7 +75,9 @@ def _tokenizer():
 def _pixels(data: bytes) -> np.ndarray:
     from PIL import Image
     image = Image.open(io.BytesIO(data)).convert('RGB')
-    image.thumbnail((SIZE, SIZE), Image.Resampling.BICUBIC)
+    scale = SIZE / max(image.size)
+    image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                         Image.Resampling.BICUBIC)
     # Pad instead of stretching: aspect ratio separates a timeline from a square heatmap.
     canvas = Image.new('RGB', (SIZE, SIZE), 'white')
     canvas.paste(image, ((SIZE - image.width) // 2, (SIZE - image.height) // 2))

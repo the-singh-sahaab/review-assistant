@@ -1,8 +1,11 @@
-"""MiniLM text embeddings, always computed on this machine.
+"""Text embeddings, always computed on this machine.
 
-Queries run on the CPU (a few milliseconds, no competition with the chat model for the GPU).
-Bulk indexing uses the same weights through Ollama when `all-minilm:l6-v2` is installed; the
-two agree to ~0.9996 cosine, so vectors from either can share one collection.
+The local edition uses EmbeddingGemma through Ollama. On 150 questions written from real papers
+it ranked the right passage first 75% of the time in hybrid search, against 67% for MiniLM.
+
+MiniLM (ONNX, on the CPU) remains for the hosted edition, which has 512 MB of memory, and for
+setups without Ollama. There, bulk indexing uses the same weights through Ollama when
+`all-minilm:l6-v2` is installed; the two agree to ~0.9996 cosine, so they can share a collection.
 """
 import ctypes
 import gc
@@ -24,6 +27,11 @@ from backend.config import settings
 ARCHIVE = 'https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz'
 FILES = ('model.onnx', 'tokenizer.json')
 GPU_MODEL = 'all-minilm:l6-v2'
+MINILM = 'MiniLM'
+# What each model was trained to see before a question and before a passage.
+PREFIXES = {'embeddinggemma': ('task: search result | query: ', 'title: none | text: ')}
+# Small requests, so a question asked during indexing waits for one of them and not for a whole paper.
+REQUEST = 16
 # One slow CPU gains nothing from batching: single passages took half the time and memory there.
 BATCH = 1 if settings.pilot else 32
 WINDOW = 256  # tokens MiniLM was trained on
@@ -32,6 +40,7 @@ log = logging.getLogger(__name__)
 _lock = Lock()
 _session: tuple | None = None
 _gpu_retry_at = 0.0
+_seen_at: float | None = None
 
 
 def model_dir() -> Path:
@@ -41,7 +50,40 @@ def model_dir() -> Path:
     return Path.home() / '.cache' / 'chroma' / 'onnx_models' / 'all-MiniLM-L6-v2' / 'onnx'
 
 
+@lru_cache(maxsize=1)
+def _http() -> httpx.Client:
+    # Shared: creating a client loads TLS certificates, which took 0.4 s, longer than the whole search.
+    return httpx.Client(trust_env=False, timeout=120)
+
+
+def active() -> str:
+    """The model in use. Vectors from different models cannot be compared, so each has its own index."""
+    from backend.services import llm_client
+    return settings.text_model if settings.text_model and llm_client.ollama and not settings.pilot else MINILM
+
+
+def problem() -> str | None:
+    """Why text search cannot run, in words the user can act on."""
+    global _seen_at
+    from backend.services import llm_client
+    model = active()
+    if model == MINILM:
+        return None if ready() else 'Install the search models first: python -m backend.setup_models'
+    if _seen_at is not None and time.monotonic() - _seen_at < 60:
+        return None
+    try:
+        response = _http().get(llm_client.native('/api/tags'), timeout=5).raise_for_status()
+        names = {entry['name'] for entry in response.json()['models']}
+    except (httpx.HTTPError, ValueError, KeyError):
+        return 'Ollama is not running. Start it and try again.'
+    if not names & {model, f'{model}:latest'}:
+        return f'The search model is missing. Run: ollama pull {model}'
+    _seen_at = time.monotonic()
+    return None
+
+
 def ready() -> bool:
+    """Whether the built-in MiniLM files are present."""
     return all((model_dir() / name).is_file() and (model_dir() / name).stat().st_size for name in FILES)
 
 
@@ -121,6 +163,26 @@ def _on_cpu(texts: list[str]) -> np.ndarray:
     return _unit(vectors)
 
 
+def _ollama(model: str, texts: list[str], keep_alive: str) -> np.ndarray:
+    from backend.services import llm_client
+    response = _http().post(llm_client.native('/api/embed'), json={
+        'model': model, 'input': texts, 'truncate': True, 'keep_alive': keep_alive})
+    response.raise_for_status()
+    return _unit(np.array(response.json()['embeddings'], dtype=np.float32))
+
+
+def _with_model(model: str, texts: list[str], *, query: bool) -> np.ndarray:
+    from backend.services import llm_client
+    prefix = PREFIXES.get(model.split(':')[0], ('', ''))[0 if query else 1]
+    texts = [prefix + text for text in texts]
+    try:
+        return np.concatenate([_ollama(model, texts[start:start + REQUEST], settings.model_keep_alive)
+                               for start in range(0, len(texts), REQUEST)])
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        # Never fall back to MiniLM here: its vectors would be meaningless in this model's index.
+        raise llm_client.ModelError(f'The search model {model} did not answer. Check that Ollama is running.') from exc
+
+
 def _on_gpu(texts: list[str]) -> np.ndarray | None:
     """Return None whenever the accelerator is unavailable; the CPU path always works."""
     global _gpu_retry_at
@@ -132,11 +194,7 @@ def _on_gpu(texts: list[str]) -> np.ndarray | None:
         encoded = _load()[0].encode_batch(texts)
     texts = [text[:item.offsets[-2][1]] if len(item.ids) >= WINDOW else text for text, item in zip(texts, encoded)]
     try:
-        with httpx.Client(trust_env=False, timeout=60) as client:
-            response = client.post(llm_client.native('/api/embed'), json={
-                'model': GPU_MODEL, 'input': texts, 'truncate': True, 'keep_alive': '5m'})
-            response.raise_for_status()
-            return _unit(np.array(response.json()['embeddings'], dtype=np.float32))
+        return _ollama(GPU_MODEL, texts, '5m')
     except (httpx.HTTPError, ValueError, KeyError):
         log.info('GPU embeddings unavailable; indexing on the CPU for the next few minutes.')
         _gpu_retry_at = time.monotonic() + 300
@@ -144,10 +202,14 @@ def _on_gpu(texts: list[str]) -> np.ndarray | None:
 
 
 def encode_passages(texts: list[str]) -> np.ndarray:
+    if (model := active()) != MINILM:
+        return _with_model(model, texts, query=False)
     vectors = _on_gpu(texts) if len(texts) > 4 else None
     return _on_cpu(texts) if vectors is None else vectors
 
 
 @lru_cache(maxsize=256)
 def encode_query(text: str) -> tuple[float, ...]:
-    return tuple(_on_cpu([text])[0].tolist())
+    model = active()
+    vectors = _on_cpu([text]) if model == MINILM else _with_model(model, [text], query=True)
+    return tuple(vectors[0].tolist())

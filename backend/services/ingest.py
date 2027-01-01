@@ -21,9 +21,9 @@ from starlette.concurrency import run_in_threadpool
 from backend.config import settings
 from backend.db import database
 from backend.db.models import FigureIndex, Paper, now
-from backend.services import figure_extractor, keyword_index, pdf_processor, vector_store
+from backend.services import figure_extractor, keyword_index, llm_client, pdf_processor, vector_store
 
-VERSION = 2  # raise this when stored passages or vectors change shape
+VERSION = 3  # raise this when stored passages or vectors change shape
 TEXT, FIGURES, STOP = 0, 1, -1
 
 log = logging.getLogger(__name__)
@@ -133,7 +133,7 @@ def run_stage(paper_id: str, stage: int) -> bool:
             log.info('Paper %s has no text layer', paper_id)
         else:
             log.exception('Indexing failed for paper %s', paper_id)
-        _update(paper_id, index_error=str(exc) if isinstance(exc, Unreadable)
+        _update(paper_id, index_error=str(exc) if isinstance(exc, (Unreadable, llm_client.ModelError))
                 else 'Indexing failed. Retry, or check the server log.' if stage == TEXT
                 else 'Text is searchable, but the figures could not be read.')
         return False
@@ -192,10 +192,19 @@ def start() -> None:
         thread = Thread(target=_work, name='indexer', daemon=True)
         thread.start()
         _threads.append(thread)
+    if reason := vector_store.problem():
+        # Without the models, papers would be marked as finished with their vectors missing.
+        log.warning('Indexing waits for the next start. %s', reason)
+        return
     with Session(database.workspace()) as db:
-        for paper_id in db.exec(select(Paper.id).where(Paper.index_version < VERSION, Paper.index_error.is_(None))
-                                .order_by(Paper.created)):
-            enqueue(paper_id)
+        papers = db.exec(select(Paper.id, Paper.index_version).where(Paper.index_error.is_(None))
+                         .order_by(Paper.created)).all()
+    absent = vector_store.missing([paper_id for paper_id, _ in papers])
+    stale = [paper_id for paper_id, version in papers if version < VERSION or paper_id in absent]
+    for paper_id in stale:
+        enqueue(paper_id)
+    if not stale:
+        vector_store.drop_unused()
 
 
 def stop() -> None:
