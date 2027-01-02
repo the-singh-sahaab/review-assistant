@@ -49,7 +49,7 @@ python litflow.py
 
 On macOS and Linux the command may be `python3`. On Windows you can double-click `start.cmd` instead.
 
-The first run installs everything, downloads the models (about 4 GB with a 6 GB graphics card) and opens LitFlow in your browser. Use the same command every day: later starts take about 15 seconds and need no internet. Keep the terminal open while you work, and press Ctrl+C to stop.
+The first run installs everything, downloads the models (about 4 GB with a 6 GB graphics card) and opens LitFlow in your browser. Use the same command every day: later starts take 15 to 40 seconds and need no internet. Keep the terminal open while you work, and press Ctrl+C to stop.
 
 **To update:** run `git pull`, then `python litflow.py`. **To back up or move your library:** stop LitFlow and copy the `data/` folder. Git ignores that folder, so your papers are never pushed to GitHub.
 
