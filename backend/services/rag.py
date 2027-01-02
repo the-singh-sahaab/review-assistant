@@ -64,8 +64,8 @@ async def show_figures(body: Question, papers: dict[str, Paper], paper_id: str |
         return
     pending = sum(paper.status in {'queued', 'figures'} for paper in papers.values())
     nothing = f'No figure in {"this paper" if paper_id else "your library"} matches that closely enough.'
-    # "Figure 7" asks for one exact picture, and an unread paper may still hold the right one.
-    if model and not pending and not figure_search.asks_by_number(body.question):
+    # An unread paper may still hold the right figure, so only draw once every paper has been searched.
+    if model and not pending and figure_search.describes_an_idea(body.question):
         async for event in draw(body, papers, paper_id, model, nothing + ' '):
             yield event
         return

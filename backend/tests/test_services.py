@@ -77,6 +77,7 @@ class Understanding(unittest.TestCase):
         for title in ('22', '', 'untitled', 'Microsoft Word - v3.docx', 'paper.pdf'):
             self.assertFalse(pdf_processor.usable_title(title), title)
         self.assertTrue(pdf_processor.usable_title('Attention is all you need'))
+        self.assertEqual([pdf_processor.usable_author(name) for name in ('MDPI', ' Wiley Chen ')], ['', 'Wiley Chen'])
 
     def test_two_columns_are_not_woven_together(self):
         with tempfile.TemporaryDirectory() as folder, pymupdf.open() as doc:

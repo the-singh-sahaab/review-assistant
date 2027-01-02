@@ -66,6 +66,13 @@ def usable_title(title: str) -> bool:
             and not re.match(r'(?:untitled|microsoft word|type of the paper|\S+\.(?:docx?|pdf|indd|tex)$)', title, re.I))
 
 
+def usable_author(author: str) -> str:
+    """Drop publishers and default account names, which would otherwise be cited as people."""
+    author = author.strip()
+    return '' if re.fullmatch(r'mdpi|ieee|acm|elsevier|springer(?: nature)?|wiley|user|admin|administrator|author|unknown',
+                              author, re.I) else author[:250]
+
+
 def publication_year(first_page: str, created: str) -> int | None:
     latest = date.today().year + 1
     for text in (first_page[:1200], created):
@@ -87,7 +94,7 @@ def inspect(data: bytes, filename: str) -> tuple[Metadata, int]:
         if not usable_title(title):
             title = heading(doc[0]) or Path(filename).stem or 'Untitled'
         created = re.sub(r'\D', '', info.get('creationDate') or '')[:4]
-        return Metadata(title=title[:500], author=(info.get('author') or '').strip()[:250],
+        return Metadata(title=title[:500], author=usable_author(info.get('author') or ''),
                         year=publication_year(doc[0].get_text(sort=True), created)), len(doc)
 
 

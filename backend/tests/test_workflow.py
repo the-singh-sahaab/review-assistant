@@ -159,6 +159,8 @@ class Visuals(Workspace):
             self.assertEqual(last(events, 'visual')['kind'], 'diagram')
             self.assertIn('No figure in your library', ''.join(event.get('token', '') for event in events))
             self.assertEqual(self.visual('library', 'Show Fig. 9')['kind'], 'missing')
+            shown = self.visual(self.paper, 'Show the main figure')['items']
+            self.assertEqual([figure['page'] for figure in shown], [1, 2])
         model.assert_awaited_once()
 
     def test_explain_sends_the_image_to_a_vision_model(self):

@@ -20,7 +20,7 @@ _stop = set('''a an the is are was were in of for to from on at that this these 
                you could any all exact original pdf article paper study author proposed their our your core
                method demonstrate demonstrates showing describing illustrates about which contains where what
                there does provide illustrating depicting representing represents across papers here specific
-               depicts structural overall main overview system model used research
+               depicts structural overall main overview system model used research main key
                diagram image chart graph picture figure schematic flowchart illustration visual plot fig'''.split())
 _aliases = {'architectural': 'architecture', 'architectures': 'architecture', 'framework': 'architecture',
             'structure': 'architecture', 'pipeline': 'workflow', 'flow': 'workflow', 'flowchart': 'workflow'}
@@ -42,13 +42,14 @@ def intent(question: str) -> str:
     return 'text'
 
 
-def asks_by_number(question: str) -> bool:
-    return bool(_number.search(question))
-
-
 def _terms(text: str) -> set[str]:
     return {_aliases.get(word, word) for word in re.findall(r'[\w]+', text.casefold())
             if word not in _stop and not word.isnumeric()}
+
+
+def describes_an_idea(question: str) -> bool:
+    """False for "Figure 7" or "the main figure": they ask for an existing picture and name nothing to draw."""
+    return not _number.search(question) and bool(_terms(question))
 
 
 def named_papers(papers: dict[str, Paper], question: str) -> dict[str, Paper]:
@@ -119,5 +120,9 @@ def find(question: str, papers: dict[str, Paper], paper_id: str | None, limit: i
         likeness = seen.get(key, 0)
         if coverage > .5 or likeness >= LOOKS_RIGHT or (coverage and likeness >= LOOKS_PLAUSIBLE):
             ranked.append((likeness * 10 + coverage, key, item))
+    if not ranked and not wanted and scope in papers:
+        # "Show the main figure" describes nothing to search for, so offer the paper's captioned figures.
+        items = catalogs({scope}).get(scope, [])
+        return [result(papers[scope], idx, item) for idx, item in enumerate(items) if item['caption']][:limit]
     ranked.sort(key=lambda entry: entry[0], reverse=True)
     return [result(papers[key[0]], key[1], item) for _, key, item in ranked[:limit]]
