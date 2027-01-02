@@ -42,6 +42,10 @@ def intent(question: str) -> str:
     return 'text'
 
 
+def asks_by_number(question: str) -> bool:
+    return bool(_number.search(question))
+
+
 def _terms(text: str) -> set[str]:
     return {_aliases.get(word, word) for word in re.findall(r'[\w]+', text.casefold())
             if word not in _stop and not word.isnumeric()}

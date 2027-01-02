@@ -34,7 +34,7 @@ export default function AboutDemo({ close }: { close(): void }) {
         </section>
         <div className="flex flex-wrap items-center gap-6">
           <button className="btn btn-main" onClick={leaveDemo}>Leave the demo</button>
-          <a className="text-btn" href="https://github.com/the-singh-sahaab/review-assistant" target="_blank" rel="noreferrer">Source code</a>
+          <a className="text-btn" href="https://github.com/the-singh-sahaab/litflow" target="_blank" rel="noreferrer">Source code</a>
         </div>
       </div>
     </Dialog>

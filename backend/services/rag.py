@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 
 from starlette.concurrency import run_in_threadpool
 
+from backend.config import settings
 from backend.db.models import Paper
 from backend.schemas import Question
 from backend.services import (diagrams, figure_extractor, figure_search, llm_client, pdf_processor, prompts,
@@ -51,7 +52,9 @@ def unique(items: list[dict]) -> list[dict]:
     return [item for i, item in enumerate(items) if item not in items[:i]]
 
 
-async def show_figures(body: Question, papers: dict[str, Paper], paper_id: str | None) -> AsyncIterator[dict]:
+async def show_figures(body: Question, papers: dict[str, Paper], paper_id: str | None,
+                       model: str | None = None) -> AsyncIterator[dict]:
+    """Show matching figures. Given a model, draw a flowchart when nothing matches instead of only offering one."""
     yield {'status': 'Looking through figures'}
     matches = await run_in_threadpool(figure_search.find, body.question, papers, paper_id)
     if matches:
@@ -59,10 +62,16 @@ async def show_figures(body: Question, papers: dict[str, Paper], paper_id: str |
         count = 'Here is the closest figure' if len(matches) == 1 else f'Here are the {len(matches)} closest figures'
         yield {'token': f'{count} in {"this paper" if paper_id else "your library"}.'}
         return
-    yield {'visual': {'kind': 'missing'}}
     pending = sum(paper.status in {'queued', 'figures'} for paper in papers.values())
+    nothing = f'No figure in {"this paper" if paper_id else "your library"} matches that closely enough.'
+    # "Figure 7" asks for one exact picture, and an unread paper may still hold the right one.
+    if model and not pending and not figure_search.asks_by_number(body.question):
+        async for event in draw(body, papers, paper_id, model, nothing + ' '):
+            yield event
+        return
+    yield {'visual': {'kind': 'missing'}}  # the reply then offers a button to draw it
     note = f' {pending} papers are still having their figures indexed.' if pending else ''
-    yield {'token': f'No figure in {"this paper" if paper_id else "your library"} matches that closely enough.{note} '
+    yield {'token': f'{nothing}{note} '
                     'I can sketch the idea as a flowchart based on the text instead.'}
 
 
@@ -100,7 +109,8 @@ async def explain_figure(body: Question, papers: dict[str, Paper], model: str) -
     yield {'token': f'\n\n{label}'}
 
 
-async def draw(body: Question, papers: dict[str, Paper], paper_id: str | None, model: str) -> AsyncIterator[dict]:
+async def draw(body: Question, papers: dict[str, Paper], paper_id: str | None, model: str,
+               intro: str = '') -> AsyncIterator[dict]:
     yield {'status': 'Reading the relevant passages'}
     scope = paper_id or (next(iter(papers)) if len(papers) == 1 else None)
     hits = await run_in_threadpool(retrieval.search, body.question, scope)
@@ -108,13 +118,13 @@ async def draw(body: Question, papers: dict[str, Paper], paper_id: str | None, m
     yield {'status': 'Sketching the flowchart'}
     title, links = await diagrams.generate(body.question, excerpts, model)
     if not links:
-        yield {'token': 'The text does not cover this idea well enough to draw it. Try naming the components you '
+        yield {'token': f'{intro}The text does not cover this idea well enough to draw it. Try naming the components you '
                         'have in mind, or ask inside a specific paper.'}
         return
     cited = {link['citation'] for link in links if link['citation']}
     yield {'sources': unique([source for source in sources if source['label'] in cited])}
     yield {'visual': {'kind': 'diagram', 'title': title, 'links': links}}
-    yield {'token': f'**{title}.** This is a generated sketch, not a figure from a paper. '
+    yield {'token': f'{intro}**{title}.** This is a generated sketch, not a figure from a paper. '
                     f'{sum(bool(link["citation"]) for link in links)} of {len(links)} steps are quoted from the text; '
                     'dashed arrows are inferred.'}
 
@@ -126,7 +136,7 @@ async def answer(body: Question, papers: dict[str, Paper], thread: str, model: s
     mode = figure_search.intent(body.question) if body.mode == 'auto' else body.mode
     if mode != 'text':
         papers = figure_search.named_papers(papers, body.question)
-        events = {'figure': lambda: show_figures(body, papers, paper_id),
+        events = {'figure': lambda: show_figures(body, papers, paper_id, None if settings.pilot else model),
                   'explain': lambda: explain_figure(body, papers, model),
                   'diagram': lambda: draw(body, papers, paper_id, model)}[mode]
         async for event in events():

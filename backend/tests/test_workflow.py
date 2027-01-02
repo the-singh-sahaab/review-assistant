@@ -137,9 +137,10 @@ class Visuals(Workspace):
     def visual(self, thread, question, **options):
         return last(self.ask(thread, question, **options), 'visual')
 
+    @patch.object(llm_client, 'complete', AsyncMock(return_value='{"title": "", "links": []}'))
     def test_find_figures(self):
         other = self.upload(pdf('Plain study', 'No pictures.'), 'other.pdf')
-        self.assertEqual(self.visual(other, 'Show the proposed architecture diagram')['kind'], 'missing')
+        self.assertIsNone(self.visual(other, 'Show the proposed architecture diagram'))
         hit = self.visual('library', 'Show the proposed architecture diagram')['items'][0]
         self.assertEqual((hit['paper_id'], hit['page'], hit['native']), (self.paper, 1, True))
         original = self.api.get(self.url + '0?original=true').content
@@ -147,8 +148,18 @@ class Visuals(Workspace):
         drawn = self.visual(self.paper, 'Show Fig. 2')['items'][0]
         self.assertEqual((drawn['page'], drawn['native']), (2, False))
         self.assertEqual(self.api.get(self.url + '1').headers['content-type'], 'image/png')
-        self.assertEqual(self.visual('library', 'Find the rainfall diagram')['kind'], 'missing')
+        self.assertIsNone(self.visual('library', 'Find the rainfall diagram'))
         self.assertEqual(self.api.get(self.url + '8').status_code, 404)
+
+    def test_missing_figure_is_drawn_from_the_text(self):
+        result = {'title': 'Flow', 'links': [{'start': 'Encoder', 'end': 'Decoder', 'label': '',
+                                              'quote': 'The encoder sends features to the decoder.'}]}
+        with patch.object(llm_client, 'complete', AsyncMock(return_value=json.dumps(result))) as model:
+            events = self.ask('library', 'Find the rainfall diagram')
+            self.assertEqual(last(events, 'visual')['kind'], 'diagram')
+            self.assertIn('No figure in your library', ''.join(event.get('token', '') for event in events))
+            self.assertEqual(self.visual('library', 'Show Fig. 9')['kind'], 'missing')
+        model.assert_awaited_once()
 
     def test_explain_sends_the_image_to_a_vision_model(self):
         prompts, model = replies('A flow from encoder to decoder.')

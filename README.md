@@ -37,7 +37,7 @@ Reviewing a field means holding dozens of PDFs in your head: which paper said wh
 **2. Get the code.** To keep your own version, press **Fork** on GitHub first and use your fork's address here.
 
 ```sh
-git clone https://github.com/the-singh-sahaab/review-assistant.git litflow
+git clone https://github.com/the-singh-sahaab/litflow.git
 cd litflow
 ```
 
