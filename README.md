@@ -4,6 +4,10 @@
 
 **[Install it](#install)** with one command · **[Try the online demo](https://shubhamsingh02-litflow-web.static.hf.space/#demo)** first, no account needed
 
+https://github.com/user-attachments/assets/acc6ac3b-9973-426e-aed0-1ce8e84f5005
+
+<sub>The local edition in two and a half minutes: adding papers, asking all of them or just one, the timeline, finding and explaining figures, flowcharts, and the draft. [Video file and paper credits](docs/walkthrough.md)</sub>
+
 LitFlow is built to be installed. The website only shows what it looks like: it runs on a free server with much smaller models.
 
 | | Online | On your computer |
